@@ -467,9 +467,6 @@ export const TelesaleSchedulePanel: React.FC<TelesaleSchedulePanelProps> = ({
                           <MapPin size={13} style={{ color: isSelected ? '#2563eb' : '#94a3b8' }} />
                           <span>{b.name}</span>
                         </div>
-                        <span style={{ fontSize: '9.5px', color: '#64748b' }}>
-                          {b.source_erp === 'zomzem' ? 'Zomzem' : 'LN365'}
-                        </span>
                       </button>
                     )
                   })}

@@ -1,6 +1,6 @@
 import { API_ENDPOINTS } from '../constants/apiEndpoints'
 import { ApiPaginatedResult, BranchSlotDto, ErpSource, OrderDto } from '../types/api'
-import apiClient, { apiClientZomzem, getApiClient } from './apiClient'
+import apiClient, { getActiveErp, getApiClient } from './apiClient'
 
 export interface OrderQueryParams {
   from_date?: string
@@ -64,83 +64,28 @@ export const orderService = {
   },
 
   /**
-   * Lấy danh sách đơn hàng theo ngày hẹn từ ERP (Hỗ trợ lọc theo nguồn: 'locnuoc365' | 'zomzem' | 'all')
-   * Phương án A: Gọi song song 2 server, gộp và sắp xếp theo ngày/mã đơn mới nhất,
-   * sau đó cắt lát (Client-side slice) chuẩn theo pageSize của trang để phân trang chuẩn tuyệt đối.
+   * Lấy danh sách đơn hàng theo ngày hẹn từ hệ thống ERP đang đăng nhập (phân trang server-side chuẩn xác)
    */
   async getOrders(params?: OrderQueryParams): Promise<ApiPaginatedResult<OrderDto>> {
     const page = params?.page || 1
     const pageSize = params?.page_size || 10
-    const sourceFilter = params?.source_erp || 'all'
+    const activeErp = getActiveErp()
 
-    // 1. Nếu lọc đích danh 1 nguồn cụ thể: phân trang trực tiếp chuẩn xác theo server đó
-    if (sourceFilter === 'locnuoc365') {
-      const payload: Record<string, any> = {
-        start: (page - 1) * pageSize,
-        length: pageSize,
-      }
-      if (params?.from_date) payload.from_date = params.from_date
-      if (params?.to_date) payload.to_date = params.to_date
-      if (params?.status && params.status !== 'all') payload.status = params.status
-      if (params?.search) payload.search = params.search
-      if (params?.branch_id !== undefined) payload.branch_id = params.branch_id
-      return this._fetchOrdersSingle(apiClient, payload, 'locnuoc365')
-    }
-
-    if (sourceFilter === 'zomzem') {
-      const payload: Record<string, any> = {
-        start: (page - 1) * pageSize,
-        length: pageSize,
-      }
-      if (params?.from_date) payload.from_date = params.from_date
-      if (params?.to_date) payload.to_date = params.to_date
-      if (params?.status && params.status !== 'all') payload.status = params.status
-      if (params?.search) payload.search = params.search
-      if (params?.branch_id !== undefined) payload.branch_id = params.branch_id
-      return this._fetchOrdersSingle(apiClientZomzem, payload, 'zomzem')
-    }
-
-    // 2. Mặc định 'all' (Phương án A):
-    // Gọi song song cả 2 server để lấy dữ liệu.
-    // Tải với fetchLength bao phủ đầy đủ các trang tới trang hiện tại (tối thiểu 100 đơn)
-    const fetchLength = Math.max(page * pageSize, 100)
     const payload: Record<string, any> = {
-      start: 0,
-      length: fetchLength,
+      start: (page - 1) * pageSize,
+      length: pageSize,
     }
-
     if (params?.from_date) payload.from_date = params.from_date
     if (params?.to_date) payload.to_date = params.to_date
     if (params?.status && params.status !== 'all') payload.status = params.status
     if (params?.search) payload.search = params.search
     if (params?.branch_id !== undefined) payload.branch_id = params.branch_id
 
-    const [ln365Res, zomzemRes] = await Promise.allSettled([
-      this._fetchOrdersSingle(apiClient, payload, 'locnuoc365'),
-      this._fetchOrdersSingle(apiClientZomzem, payload, 'zomzem'),
-    ])
-
-    const ln365 = ln365Res.status === 'fulfilled' ? ln365Res.value : { items: [], total: 0 }
-    const zomzem = zomzemRes.status === 'fulfilled' ? zomzemRes.value : { items: [], total: 0 }
-
-    const combinedItems = [...ln365.items, ...zomzem.items]
-    // Sắp xếp đơn mới nhất theo order_id
-    combinedItems.sort((a, b) => (Number(b.order_id) || 0) - (Number(a.order_id) || 0))
-
-    const totalCount = ln365.total + zomzem.total
-
-    // Cắt lát đúng pageSize cho trang hiện tại theo Phương án A
-    const startIndex = (page - 1) * pageSize
-    const paginatedItems = combinedItems.slice(startIndex, startIndex + pageSize)
-
-    return {
-      items: paginatedItems,
-      total: totalCount,
-    }
+    return this._fetchOrdersSingle(apiClient, payload, activeErp)
   },
 
   /**
-   * Lấy danh sách slot hẹn theo chi nhánh và khoảng ngày từ ERP tương ứng
+   * Lấy danh sách slot hẹn theo chi nhánh và khoảng ngày từ ERP đang đăng nhập
    */
   async getBranchSlots(
     branchId = 3,
@@ -153,7 +98,8 @@ export const orderService = {
     if (fromDate) query.set('date_from', fromDate)
     if (toDate) query.set('date_to', toDate)
 
-    const client = getApiClient(source_erp)
+    const targetErp = source_erp || getActiveErp()
+    const client = getApiClient(targetErp)
     try {
       const response = await client.get<any, { result: any }>(
         `${API_ENDPOINTS.BRANCH_SLOTS}?${query.toString()}`,
@@ -169,10 +115,10 @@ export const orderService = {
 
       return items.map((slot) => ({
         ...slot,
-        source_erp: source_erp || 'locnuoc365',
+        source_erp: targetErp,
       }))
     } catch (err) {
-      console.warn(`[Multi-ERP] Lỗi lấy slots từ chi nhánh #${branchId} (${source_erp || 'locnuoc365'}):`, err)
+      console.warn(`[ERP:${targetErp}] Lỗi lấy slots từ chi nhánh #${branchId}:`, err)
       return []
     }
   },

@@ -1,6 +1,6 @@
 import { API_ENDPOINTS } from '../constants/apiEndpoints'
 import { ChatMessageItem, ChatMessageType } from '../types/api'
-import apiClient from './apiClient'
+import apiClient, { getCurrentInstanceUrl } from './apiClient'
 
 export const chatService = {
   /**
@@ -63,7 +63,7 @@ export const chatService = {
     let fileUrl = m.file_url || m.url
     if (!fileUrl && type !== 'text' && typeof rawBody === 'string') {
       if (rawBody.startsWith('http')) fileUrl = rawBody
-      else if (rawBody.startsWith('/')) fileUrl = `https://locnuoc365.xyz${rawBody}`
+      else if (rawBody.startsWith('/')) fileUrl = `${getCurrentInstanceUrl()}${rawBody}`
     }
 
     const senderName =

@@ -59,6 +59,7 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
   const saveCareLogMutation = useSaveCareLogMutation()
   const { data: campaignsData } = useCampaigns()
   const userBranchId = useAuthStore((s) => s.user?.branchId)
+  const activeErp = useAuthStore((s) => s.activeErp)
   const { services: serviceOptions = [] } = useEnums()
   const { makeCall, isDialing } = useMakeCall()
   const [selectedMemberId, setSelectedMemberId] = useState<number | undefined>(undefined)
@@ -78,10 +79,14 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
       }
     }
     if (map.size === 0) {
-      map.set(3, { id: 3, name: 'Trụ sở Hà Nội', source_erp: 'locnuoc365' })
+      map.set(3, {
+        id: 3,
+        name: activeErp === 'zomzem' ? 'Chi nhánh Gò Vấp' : 'Trụ sở Hà Nội',
+        source_erp: activeErp,
+      })
     }
     return Array.from(map.values())
-  }, [campaignsData, userBranchId])
+  }, [campaignsData, userBranchId, activeErp])
 
   const [outcome, setOutcome] = useState<'consulting' | 'scheduled' | 'closed' | 'no_need' | 'unreachable'>('consulting')
   const [nextCareDate, setNextCareDate] = useState('')
@@ -96,7 +101,7 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
 
   // Tra cứu danh sách Slot ca hẹn KTV của Chi nhánh khi chốt đơn
   const selectedBranchObj = availableBranches.find((b) => b.id === selectedBranchId)
-  const slotBranchSource = source_erp || customerDetail?.source_erp || selectedBranchObj?.source_erp || 'locnuoc365'
+  const slotBranchSource = source_erp || customerDetail?.source_erp || selectedBranchObj?.source_erp || activeErp
   const querySlotDate = outcome === 'closed' && nextCareDate ? nextCareDate : undefined
   const { data: rawSlots = [], isLoading: isLoadingSlots } = useBranchSlots(
     selectedBranchId,

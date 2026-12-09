@@ -3,6 +3,7 @@ import { ArrowRight, Download, FileText, Image as ImageIcon, Users, X } from 'lu
 import { ContactItem, LightboxImage } from './types'
 import { getInitials, getUserColor, isImageFile } from './chatUtils'
 import { notify } from '../../utils/notify'
+import { getCurrentInstanceUrl } from '../../services/apiClient'
 
 interface ChatInfoProps {
   activeContact: ContactItem | null
@@ -151,7 +152,7 @@ export const ChatInfo: React.FC<ChatInfoProps> = ({
                   const avatarSrc = pAvatar
                     ? pAvatar.startsWith('http')
                       ? pAvatar
-                      : `https://locnuoc365.xyz${pAvatar}`
+                      : `${getCurrentInstanceUrl()}${pAvatar}`
                     : null
 
                   const initials = getInitials(pName)

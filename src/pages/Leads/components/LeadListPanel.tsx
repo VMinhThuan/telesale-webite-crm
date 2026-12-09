@@ -74,7 +74,6 @@ export const LeadListPanel: React.FC<LeadListPanelProps> = ({
   const currentBranchId = selectedBranchId !== undefined ? selectedBranchId : internalBranchId
 
   const [careStatusFilter, setCareStatusFilter] = useState<'all' | CareStatusType>('all')
-  const [erpSourceFilter, setErpSourceFilter] = useState<'all' | 'locnuoc365' | 'zomzem'>('all')
   const [fromDate, setFromDate] = useState<string>('')
   const [toDate, setToDate] = useState<string>('')
   const [datePreset, setDatePreset] = useState<'all' | 'today' | '7days' | 'month' | 'custom'>('all')
@@ -117,14 +116,6 @@ export const LeadListPanel: React.FC<LeadListPanelProps> = ({
   const handleBranchSelect = (bId: number | undefined) => {
     setInternalBranchId(bId)
     onBranchChange?.(bId)
-    if (bId) {
-      const selectedBranch = availableBranches.find((b) => b.id === bId)
-      if (selectedBranch?.source_erp) {
-        setErpSourceFilter(selectedBranch.source_erp)
-      }
-    } else {
-      setErpSourceFilter('all')
-    }
     setPage(1)
   }
 
@@ -146,7 +137,6 @@ export const LeadListPanel: React.FC<LeadListPanelProps> = ({
         search: debouncedQuery || undefined,
         page: targetPage,
         page_size: PAGE_SIZE,
-        source_erp: erpSourceFilter,
       }),
       queryFn: () =>
         customerService.getCustomers({
@@ -158,7 +148,6 @@ export const LeadListPanel: React.FC<LeadListPanelProps> = ({
           search: debouncedQuery || undefined,
           page: targetPage,
           page_size: PAGE_SIZE,
-          source_erp: erpSourceFilter,
         }),
       staleTime: 1000 * 60 * 2,
     })
@@ -178,7 +167,6 @@ export const LeadListPanel: React.FC<LeadListPanelProps> = ({
     search: debouncedQuery || undefined,
     page,
     page_size: PAGE_SIZE,
-    source_erp: erpSourceFilter,
   })
 
   const items = useMemo(() => customersData?.items || [], [customersData?.items])
@@ -353,35 +341,6 @@ export const LeadListPanel: React.FC<LeadListPanelProps> = ({
               })}
             </div>
           )}
-        </div>
-
-        {/* Bộ lọc Nguồn dữ liệu ERP: Tất cả | Lọc Nước 365 | Zomzem */}
-        <div style={{ position: 'relative' }}>
-          <select
-            value={erpSourceFilter}
-            onChange={(e) => {
-              setErpSourceFilter(e.target.value as any)
-              setPage(1)
-            }}
-            style={{
-              width: '100%',
-              minWidth: '125px',
-              height: '38px',
-              border: '1px solid #dfe8f2',
-              borderRadius: '7px',
-              padding: '0 10px',
-              background: '#fff',
-              color: '#475569',
-              fontSize: '11px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              outline: 'none',
-            }}
-          >
-            <option value="all">Tất cả nguồn</option>
-            <option value="locnuoc365">Lọc Nước 365</option>
-            <option value="zomzem">Zomzem</option>
-          </select>
         </div>
 
         {/* Dropdown Lọc Theo Trạng Thái Chăm Sóc */}

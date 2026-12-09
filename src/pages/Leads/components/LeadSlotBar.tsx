@@ -134,7 +134,7 @@ export const LeadSlotBar: React.FC<LeadSlotBarProps> = ({
                   const optKey = b.key || `${b.source_erp || 'locnuoc365'}_${b.id}`
                   return (
                     <option key={optKey} value={optKey}>
-                      {b.name} ({b.source_erp === 'zomzem' ? 'Zomzem' : 'LocNuoc365'})
+                      {b.name}
                     </option>
                   )
                 })}

@@ -6,6 +6,7 @@ import { useAuthStore } from '../store/useAuthStore'
 import { useCallStore } from '../store/useCallStore'
 import { useTelesaleCallStore } from '../store/useTelesaleCallStore'
 import { getEffectiveSipConfig } from '../utils/sip'
+import { getActiveErp } from '../services/apiClient'
 import { notify } from '../utils/notify'
 import { NextCustomerDto } from '../types/api'
 
@@ -171,7 +172,7 @@ export function useMakeCall() {
           lock_info: false,
           cus_campaign_id: (customer as any)?.cus_campaign_id || 0,
           members: customer?.members || [],
-          source_erp: customer?.source_erp || existingTab?.customer?.source_erp || 'locnuoc365',
+          source_erp: customer?.source_erp || existingTab?.customer?.source_erp || getActiveErp(),
         }
 
         useTelesaleCallStore.getState().updateTab(targetTabId, {

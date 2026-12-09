@@ -140,19 +140,19 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
   // Trích xuất danh sách các chi nhánh khả dụng từ chiến dịch, fallback theo chi nhánh của nhân viên
   const { data: campaignsData } = useCampaigns()
   const user = useAuthStore((s) => s.user)
+  const activeErp = useAuthStore((s) => s.activeErp)
   const userBranchId = user?.branchId
   // Phân quyền: Chỉ trưởng nhóm và admin mới được thao tác điều chỉnh lịch hẹn đơn hàng, sale thì ẩn
   const pq = determinePhanQuyen(user)
   const canAdjustAppointment = pq === 'admin' || pq === 'truong_nhom'
 
-  // Trích xuất danh sách tất cả các chi nhánh khả dụng từ chiến dịch của cả 2 ERP
-  // Dùng compound key `${erp}_${branch_id}` tránh việc chi nhánh cùng id (ví dụ branch_id = 3) ghi đè nhau
+  // Trích xuất danh sách tất cả các chi nhánh khả dụng từ chiến dịch của hệ thống ERP hiện tại
   const availableBranches = useMemo(() => {
     const map = new Map<string, { key: string; id: number; name: string; source_erp: ErpSource }>()
     const list = campaignsData?.items || []
     list.forEach((c) => {
       if (c.branch_id && c.branch_name) {
-        const erp = c.source_erp || 'locnuoc365'
+        const erp = c.source_erp || activeErp
         const key = `${erp}_${c.branch_id}`
         map.set(key, {
           key,
@@ -163,36 +163,35 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
       }
     })
     if (userBranchId && !Array.from(map.values()).some((b) => b.id === userBranchId)) {
-      map.set(`locnuoc365_${userBranchId}`, {
-        key: `locnuoc365_${userBranchId}`,
+      map.set(`${activeErp}_${userBranchId}`, {
+        key: `${activeErp}_${userBranchId}`,
         id: userBranchId,
         name: `Chi nhánh #${userBranchId}`,
-        source_erp: 'locnuoc365',
+        source_erp: activeErp,
       })
     }
     if (map.size === 0) {
-      map.set('locnuoc365_3', {
-        key: 'locnuoc365_3',
+      map.set(`${activeErp}_3`, {
+        key: `${activeErp}_3`,
         id: 3,
-        name: 'Chi Nhánh Đại Kim',
-        source_erp: 'locnuoc365',
+        name: activeErp === 'zomzem' ? 'Chi nhánh Gò Vấp' : 'Chi Nhánh Đại Kim',
+        source_erp: activeErp,
       })
     }
     return Array.from(map.values())
-  }, [campaignsData, userBranchId])
+  }, [campaignsData, userBranchId, activeErp])
 
   // Bộ lọc tìm kiếm
   const [activeDateTab, setActiveDateTab] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
-  const [erpSourceFilter, setErpSourceFilter] = useState<'all' | 'locnuoc365' | 'zomzem'>('all')
   const [selectedBranchId, setSelectedBranchId] = useState<number | undefined>(undefined)
   const [selectedBranchKey, setSelectedBranchKey] = useState<string | undefined>(undefined)
   const [branchMenuOpen, setBranchMenuOpen] = useState(false)
   const branchMenuRef = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
 
-  // Helper sinh key duy nhất cho đơn hàng tránh trùng order_id giữa 2 hệ thống ERP
-  const getOrderKey = (o: OrderDto) => `${o.source_erp || 'locnuoc365'}_${o.order_id}`
+  // Helper sinh key duy nhất cho đơn hàng
+  const getOrderKey = (o: OrderDto) => `${o.source_erp || activeErp}_${o.order_id}`
 
   // Đóng dropdown lọc chi nhánh khi click ra ngoài
   useEffect(() => {
@@ -229,7 +228,7 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
     paginationProps,
   } = usePagination({
     initialPageSize: 10,
-    resetDeps: [debouncedQuery, activeDateTab, statusFilter, erpSourceFilter, selectedBranchId],
+    resetDeps: [debouncedQuery, activeDateTab, statusFilter, selectedBranchId],
   })
 
   // Đơn hàng đang được chọn xem chi tiết
@@ -273,7 +272,6 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
   const orderQueryParams = useMemo(() => {
     const params: Record<string, any> = {
       ...toPagePageSize(),
-      source_erp: erpSourceFilter,
     }
     if (debouncedQuery.trim()) {
       params.search = debouncedQuery.trim()
@@ -289,7 +287,7 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
       params.branch_id = selectedBranchId
     }
     return params
-  }, [toPagePageSize, erpSourceFilter, debouncedQuery, activeDateTab, statusFilter, selectedBranchId])
+  }, [toPagePageSize, debouncedQuery, activeDateTab, statusFilter, selectedBranchId])
 
   // Khởi tạo Query Client phục vụ chiến lược Prefetching tức thì
   const queryClient = useQueryClient()
@@ -325,8 +323,7 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
     if (selectedBranchObj) {
       return rawList.filter((item) => {
         if (item.branch_id !== undefined) {
-          const itemErp = item.source_erp || 'locnuoc365'
-          return item.branch_id === selectedBranchObj.id && itemErp === selectedBranchObj.source_erp
+          return item.branch_id === selectedBranchObj.id
         }
         return item.chi_nhanh === selectedBranchObj.name
       })
@@ -358,13 +355,13 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
     }
   }, [activeOrder])
 
-  // Danh sách slot hẹn của chi nhánh theo ngày điều chỉnh và nguồn ERP của đơn hàng
+  // Danh sách slot hẹn của chi nhánh theo ngày điều chỉnh
   const targetBranch = activeOrder
-    ? availableBranches.find((b) => b.id === activeOrder.branch_id && b.source_erp === (activeOrder.source_erp || 'locnuoc365')) || selectedBranchObj || availableBranches[0]
+    ? availableBranches.find((b) => b.id === activeOrder.branch_id) || selectedBranchObj || availableBranches[0]
     : selectedBranchObj || availableBranches[0]
 
   const targetBranchId = activeOrder?.branch_id || selectedBranchObj?.id || targetBranch?.id || 3
-  const targetBranchSource = activeOrder?.source_erp || selectedBranchObj?.source_erp || targetBranch?.source_erp || 'locnuoc365'
+  const targetBranchSource = activeOrder?.source_erp || selectedBranchObj?.source_erp || targetBranch?.source_erp || activeErp
   const { data: rawBranchSlots = [] } = useBranchSlots(
     targetBranchId,
     adjDate,
@@ -697,7 +694,6 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
                       onClick={() => {
                         setSelectedBranchId(undefined)
                         setSelectedBranchKey(undefined)
-                        setErpSourceFilter('all')
                         setBranchMenuOpen(false)
                         setPage(1)
                       }}
@@ -729,9 +725,6 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
                           onClick={() => {
                             setSelectedBranchKey(b.key)
                             setSelectedBranchId(b.id)
-                            if (b.source_erp) {
-                              setErpSourceFilter(b.source_erp)
-                            }
                             setBranchMenuOpen(false)
                             setPage(1)
                           }}
@@ -756,18 +749,6 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
                             <MapPin size={14} style={{ color: isSelected ? '#2563eb' : '#64748b' }} />
                             <span>{b.name}</span>
                           </div>
-                          <span
-                            style={{
-                              fontSize: '10px',
-                              padding: '1px 5px',
-                              borderRadius: '4px',
-                              background: b.source_erp === 'zomzem' ? '#fef3c7' : '#eff6ff',
-                              color: b.source_erp === 'zomzem' ? '#b45309' : '#1d4ed8',
-                              fontWeight: 600,
-                            }}
-                          >
-                            {b.source_erp === 'zomzem' ? 'Zomzem' : 'LocNuoc365'}
-                          </span>
                         </button>
                       )
                     })}
@@ -800,34 +781,6 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
                       {opt.label}
                     </option>
                   ))}
-                </select>
-              </div>
-
-              {/* Bộ lọc Nguồn dữ liệu ERP: Tất cả | Lọc Nước 365 | Zomzem */}
-              <div style={{ position: 'relative' }}>
-                <select
-                  value={erpSourceFilter}
-                  onChange={(e) => {
-                    setErpSourceFilter(e.target.value as any)
-                    setPage(1)
-                  }}
-                  style={{
-                    width: '100%',
-                    height: '38px',
-                    border: '1px solid #dfe8f2',
-                    borderRadius: '7px',
-                    padding: '0 12px',
-                    background: '#fff',
-                    color: '#58708f',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    outline: 'none',
-                  }}
-                >
-                  <option value="all">Tất cả nguồn</option>
-                  <option value="locnuoc365">Lọc Nước 365</option>
-                  <option value="zomzem">Zomzem</option>
                 </select>
               </div>
             </div>
@@ -950,8 +903,8 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
                           setQuery('')
                           setActiveDateTab('all')
                           setStatusFilter('all')
-                          setErpSourceFilter('all')
                           setSelectedBranchId(undefined)
+                          setSelectedBranchKey(undefined)
                           setPage(1)
                         }}
                       />

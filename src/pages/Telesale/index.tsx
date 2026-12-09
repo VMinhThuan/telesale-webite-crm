@@ -53,8 +53,8 @@ export {
 }
 
 export const Telesale: React.FC = () => {
-  // 0. Thông tin user và hook Softphone tập trung
-  const { user } = useAuthStore()
+  // 0. Thông tin user, hệ thống ERP đang đăng nhập và hook Softphone tập trung
+  const { user, activeErp } = useAuthStore()
   const {
     makeCall,
     endCall,
@@ -81,17 +81,20 @@ export const Telesale: React.FC = () => {
   const selectedCampaignKey = useTelesaleCallStore((s) => s.selectedCampaignKey)
   const setSelectedCampaignKey = useTelesaleCallStore((s) => s.setSelectedCampaignKey)
 
-  // Phân quyền quản trị Admin & Cấu hình chi nhánh bổ sung ngoài chiến dịch
+  // Phân quyền quản trị Admin & Cấu hình chi nhánh bổ sung ngoài chiến dịch (lọc đúng hệ thống ERP đang đăng nhập)
   const isAdmin = determinePhanQuyen(user) === 'admin'
   const { data: customBranchConfigFile } = useCustomBranchConfig()
   const customBranches = useMemo(
-    () => customBranchConfigFile?.branches || [],
-    [customBranchConfigFile?.branches],
+    () =>
+      (customBranchConfigFile?.branches || []).filter(
+        (b) => (b.source_erp || 'locnuoc365') === activeErp,
+      ),
+    [customBranchConfigFile?.branches, activeErp],
   )
   const [isCustomBranchesModalOpen, setIsCustomBranchesModalOpen] = useState(false)
 
   const getCampaignKey = (c: { campaign_id: number; source_erp?: string }) =>
-    `${c.source_erp || 'locnuoc365'}_${c.campaign_id}`
+    `${c.source_erp || activeErp}_${c.campaign_id}`
 
   // Khởi tạo chiến dịch mặc định ban đầu: CHỈ chọn từ chiến dịch chuẩn API (rawCampaigns), ưu tiên Hà Nội, tuyệt đối không tự ý lấy chi nhánh bổ sung của Admin
   const hasInitializedDefaultCampaignRef = useRef(false)
@@ -144,17 +147,16 @@ export const Telesale: React.FC = () => {
     return rawCampaigns[0] || undefined
   }, [campaignsList, rawCampaigns, selectedCampaignKey, selectedCampaignId])
 
-  // Nguồn ERP của chiến dịch đang chọn
-  const currentErpSource: ErpSource = selectedCampaign?.source_erp || 'locnuoc365'
+  // Nguồn ERP của hệ thống đang đăng nhập
+  const currentErpSource: ErpSource = selectedCampaign?.source_erp || activeErp
 
-  // Trích xuất danh sách TẤT CẢ các chi nhánh khả dụng từ cả 2 nguồn ERP (Lọc Nước 365 & Zomzem)
-  // để phục vụ việc xem slot linh hoạt liên chi nhánh (Cross-ERP)
+  // Trích xuất danh sách tất cả các chi nhánh khả dụng của hệ thống ERP hiện tại
   const allAvailableBranches = useMemo(() => {
     const map = new Map<string, { key: string; id: number; name: string; source_erp: ErpSource }>()
     
     campaignsList.forEach((c) => {
       if (c.branch_id && c.branch_name) {
-        const erp = (c.source_erp || 'locnuoc365') as ErpSource
+        const erp = (c.source_erp || activeErp) as ErpSource
         const key = `${erp}_${c.branch_id}`
         map.set(key, {
           key,
@@ -166,15 +168,15 @@ export const Telesale: React.FC = () => {
     })
 
     if (map.size === 0) {
-      map.set('locnuoc365_3', {
-        key: 'locnuoc365_3',
+      map.set(`${activeErp}_3`, {
+        key: `${activeErp}_3`,
         id: 3,
-        name: 'Chi Nhánh Đại Kim',
-        source_erp: 'locnuoc365',
+        name: activeErp === 'zomzem' ? 'Chi nhánh Gò Vấp' : 'Chi Nhánh Đại Kim',
+        source_erp: activeErp,
       })
     }
     return Array.from(map.values())
-  }, [campaignsList])
+  }, [campaignsList, activeErp])
 
   // Chi nhánh chỉ thuộc nguồn ERP của chiến dịch đang chọn (dùng cho bộ lọc thông thường nếu cần)
   const availableBranches = useMemo(() => {
@@ -208,9 +210,11 @@ export const Telesale: React.FC = () => {
 
   // 1. Chi nhánh gốc của chiến dịch đang chọn
   const campaignBranchId = selectedCampaign?.branch_id || 3
-  const campaignSourceErp: ErpSource = selectedCampaign?.source_erp || 'locnuoc365'
+  const campaignSourceErp: ErpSource = selectedCampaign?.source_erp || activeErp
   const campaignBranchKey = `${campaignSourceErp}_${campaignBranchId}`
-  const campaignBranchName = selectedCampaign?.branch_name || 'Chi Nhánh Đại Kim'
+  const campaignBranchName =
+    selectedCampaign?.branch_name ||
+    (activeErp === 'zomzem' ? 'Chi nhánh Gò Vấp' : 'Chi Nhánh Đại Kim')
 
   // 2. Lấy draft của Tab đang active để xác định chi nhánh đang xem cho Tab đó
   const activeTabDraft = useTelesaleCallStore((s) => s.drafts[activeTabId])
@@ -247,7 +251,7 @@ export const Telesale: React.FC = () => {
   // Đổi chi nhánh cho tab hiện tại (lưu vào draft của Tab đó, không ảnh hưởng tab khác)
   const handleBranchChange = React.useCallback(
     (newBranchId: number, newSourceErp?: ErpSource) => {
-      const erp = newSourceErp || currentBranch.source_erp || 'locnuoc365'
+      const erp = newSourceErp || currentBranch.source_erp || activeErp
       const key = `${erp}_${newBranchId}`
       useTelesaleCallStore.getState().updateTabDraft(activeTabId, {
         branchId: newBranchId,
@@ -354,7 +358,7 @@ export const Telesale: React.FC = () => {
         const nextCust = await nextCustomerMutation.mutateAsync({
           campaign_id: activeCampId,
           call_mode: 'chien_dich',
-          source_erp: activeCamp?.source_erp || 'locnuoc365',
+          source_erp: activeCamp?.source_erp || activeErp,
         })
 
         // KIỂM TRA LẠI SAU KHI API TRẢ VỀ:
@@ -465,7 +469,7 @@ export const Telesale: React.FC = () => {
     const isCustomBranch = customBranches.some(
       (b) =>
         Number(b.branch_id) === Number(selectedCampaign.branch_id) &&
-        (b.source_erp || 'locnuoc365') === (selectedCampaign.source_erp || 'locnuoc365'),
+        (b.source_erp || activeErp) === (selectedCampaign.source_erp || activeErp),
     )
     const isRawCampaign = rawCampaigns.some(
       (c) => getCampaignKey(c) === getCampaignKey(selectedCampaign),
@@ -1167,7 +1171,7 @@ export const Telesale: React.FC = () => {
           onOrderSlotIdChange={setOrderSlotId}
           onFetchNextCustomer={() => handleFetchCustomerForTab(activeTabId)}
           onSaveResultSuccess={handleSaveResultSuccess}
-          source_erp={currentCustomer?.source_erp || selectedCampaign?.source_erp || 'locnuoc365'}
+          source_erp={currentCustomer?.source_erp || selectedCampaign?.source_erp || activeErp}
         />
       </div>
 

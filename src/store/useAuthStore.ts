@@ -2,11 +2,14 @@ import { create } from 'zustand'
 import { devtools, persist } from 'zustand/middleware'
 import {
   clearStoredAuth,
+  getActiveErp,
   getStoredToken,
   getStoredUser,
+  setActiveErp as saveActiveErp,
   setStoredToken,
   setStoredUser,
 } from '../services/apiClient'
+import { ErpSource } from '../types/api'
 import sipService from '../services/sipService'
 import { useTelesaleCallStore } from './useTelesaleCallStore'
 import { useCallStore } from './useCallStore'
@@ -53,13 +56,14 @@ export interface UserProfile {
 }
 
 interface AuthState {
+  activeErp: ErpSource
   token: string | null
-  zomzemToken: string | null
   user: UserProfile | null
   isAuthenticated: boolean
 
   // Actions
-  login: (token: string, user: UserProfile, zomzemToken?: string | null) => void
+  setActiveErp: (erp: ErpSource) => void
+  login: (token: string, user: UserProfile, erp?: ErpSource) => void
   logout: () => void
   updateUser: (partial: Partial<UserProfile>) => void
 }
@@ -68,26 +72,30 @@ export const useAuthStore = create<AuthState>()(
   devtools(
     persist(
       (set) => ({
-        token: getStoredToken('locnuoc365'),
-        zomzemToken: getStoredToken('zomzem'),
+        activeErp: getActiveErp(),
+        token: getStoredToken(),
         user: getStoredUser(),
-        isAuthenticated: Boolean(getStoredToken('locnuoc365')),
+        isAuthenticated: Boolean(getStoredToken()),
 
-        login: (token, user, zomzemToken) => {
+        setActiveErp: (erp) => {
+          saveActiveErp(erp)
+          set({ activeErp: erp }, false, 'auth/setActiveErp')
+        },
+
+        login: (token, user, erp) => {
+          const targetErp: ErpSource = erp || getActiveErp()
           if (!token) {
             clearStoredAuth()
-            set({ token: null, zomzemToken: null, user: null, isAuthenticated: false }, false, 'auth/login-failed')
+            set({ token: null, user: null, isAuthenticated: false }, false, 'auth/login-failed')
             return
           }
-          setStoredToken(token, 'locnuoc365')
-          if (zomzemToken !== undefined) {
-            setStoredToken(zomzemToken, 'zomzem')
-          }
+          saveActiveErp(targetErp)
+          setStoredToken(token, targetErp)
           setStoredUser(user)
           set(
             {
+              activeErp: targetErp,
               token,
-              zomzemToken: zomzemToken ?? getStoredToken('zomzem'),
               user,
               isAuthenticated: true,
             },
@@ -104,17 +112,20 @@ export const useAuthStore = create<AuthState>()(
             console.warn('Lỗi khi hủy SIP Service trong logout:', e)
           }
 
-          // 2. Xóa sạch dữ liệu cuộc gọi và các tab Telesale
+          // 2. Xóa sạch dữ liệu cuộc gọi, chiến dịch đã chọn và các tab Telesale
           try {
-            useTelesaleCallStore.getState().resetTabs()
+            const callState = useTelesaleCallStore.getState()
+            callState.resetTabs()
+            callState.setSelectedCampaignId(null)
+            callState.setSelectedCampaignKey(null)
             useCallStore.getState().resetCall()
           } catch {
             // ignore
           }
 
-          // 3. Xóa token và auth storage
+          // 3. Xóa token và auth storage (giữ nguyên hệ thống đang chọn ở màn Login)
           clearStoredAuth()
-          set({ token: null, zomzemToken: null, user: null, isAuthenticated: false }, false, 'auth/logout')
+          set({ token: null, user: null, isAuthenticated: false }, false, 'auth/logout')
         },
 
         updateUser: (partial) =>
@@ -134,8 +145,8 @@ export const useAuthStore = create<AuthState>()(
         partialize: (state) => {
           if (!state.user) {
             return {
+              activeErp: state.activeErp,
               token: state.token,
-              zomzemToken: state.zomzemToken,
               user: null,
               isAuthenticated: state.isAuthenticated,
             }
@@ -146,8 +157,8 @@ export const useAuthStore = create<AuthState>()(
             safeUser.sipConfig = safeSip
           }
           return {
+            activeErp: state.activeErp,
             token: state.token,
-            zomzemToken: state.zomzemToken,
             user: safeUser,
             isAuthenticated: state.isAuthenticated,
           }
@@ -162,6 +173,6 @@ export const useAuthStore = create<AuthState>()(
 export const useAuthUser = () => useAuthStore((s) => s.user)
 export const useIsAuthenticated = () => useAuthStore((s) => s.isAuthenticated)
 export const useAuthToken = () => useAuthStore((s) => s.token)
-export const useZomzemToken = () => useAuthStore((s) => s.zomzemToken)
+export const useActiveErp = () => useAuthStore((s) => s.activeErp)
 
 export default useAuthStore

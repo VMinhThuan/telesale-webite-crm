@@ -26,8 +26,9 @@ export interface LeadsProps {
 }
 
 export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
+  const activeErp = useAuthStore((s) => s.activeErp)
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null)
-  const [selectedCustomerSource, setSelectedCustomerSource] = useState<ErpSource>('locnuoc365')
+  const [selectedCustomerSource, setSelectedCustomerSource] = useState<ErpSource>(activeErp)
   const [selectedBranchId, setSelectedBranchId] = useState<number | undefined>(undefined)
 
   const handleSelectCustomer = (id: number, source_erp?: ErpSource) => {
@@ -41,14 +42,13 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
   const userBranchId = useAuthStore((s) => s.user?.branchId)
   const [selectedBranchKey, setSelectedBranchKey] = useState<string | undefined>(undefined)
 
-  // Trích xuất danh sách tất cả các chi nhánh khả dụng từ chiến dịch của cả 2 ERP
-  // Dùng compound key `${erp}_${branch_id}` tránh việc chi nhánh cùng id (ví dụ branch_id = 3) ghi đè nhau
+  // Trích xuất danh sách tất cả các chi nhánh khả dụng từ chiến dịch của hệ thống ERP hiện tại
   const availableBranches = useMemo(() => {
     const map = new Map<string, { key: string; id: number; name: string; source_erp: ErpSource }>()
     const list = campaignsData?.items || []
     list.forEach((c) => {
       if (c.branch_id && c.branch_name) {
-        const erp = c.source_erp || 'locnuoc365'
+        const erp = c.source_erp || activeErp
         const key = `${erp}_${c.branch_id}`
         map.set(key, {
           key,
@@ -59,25 +59,25 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
       }
     })
     if (userBranchId && !Array.from(map.values()).some((b) => b.id === userBranchId)) {
-      map.set(`locnuoc365_${userBranchId}`, {
-        key: `locnuoc365_${userBranchId}`,
+      map.set(`${activeErp}_${userBranchId}`, {
+        key: `${activeErp}_${userBranchId}`,
         id: userBranchId,
         name: `Chi nhánh #${userBranchId}`,
-        source_erp: 'locnuoc365',
+        source_erp: activeErp,
       })
     }
     if (map.size === 0) {
-      map.set('locnuoc365_3', {
-        key: 'locnuoc365_3',
+      map.set(`${activeErp}_3`, {
+        key: `${activeErp}_3`,
         id: 3,
-        name: 'Chi Nhánh Đại Kim',
-        source_erp: 'locnuoc365',
+        name: activeErp === 'zomzem' ? 'Chi nhánh Gò Vấp' : 'Chi Nhánh Đại Kim',
+        source_erp: activeErp,
       })
     }
     return Array.from(map.values())
-  }, [campaignsData, userBranchId])
+  }, [campaignsData, userBranchId, activeErp])
 
-  // Chi nhánh cho thanh Slot Bar: ưu tiên chi nhánh theo key đang chọn, hoặc Chi Nhánh Đại Kim (Hà Nội của LocNuoc365)
+  // Chi nhánh cho thanh Slot Bar: ưu tiên chi nhánh theo key đang chọn, hoặc mặc định của hệ thống hiện tại
   const activeSlotBranch = useMemo(() => {
     if (selectedBranchKey) {
       const found = availableBranches.find((b) => b.key === selectedBranchKey)
@@ -87,13 +87,14 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
       const found = availableBranches.find((b) => b.id === selectedBranchId)
       if (found) return found
     }
-    const hanoi = availableBranches.find((b) => b.id === 3 && b.source_erp === 'locnuoc365')
-    return hanoi || availableBranches[0]
-  }, [selectedBranchKey, selectedBranchId, availableBranches])
+    const defaultBranch = availableBranches.find((b) => b.id === 3 && b.source_erp === activeErp)
+    return defaultBranch || availableBranches[0]
+  }, [selectedBranchKey, selectedBranchId, availableBranches, activeErp])
 
   const activeSlotBranchId = activeSlotBranch?.id || 3
-  const activeSlotBranchName = activeSlotBranch?.name || 'Chi Nhánh Đại Kim'
-  const activeSlotBranchSource = activeSlotBranch?.source_erp || 'locnuoc365'
+  const activeSlotBranchName =
+    activeSlotBranch?.name || (activeErp === 'zomzem' ? 'Chi nhánh Gò Vấp' : 'Chi Nhánh Đại Kim')
+  const activeSlotBranchSource = activeSlotBranch?.source_erp || activeErp
 
   // Lấy chi tiết khách hàng đang chọn từ đúng ERP để cung cấp tên cho header của Timeline
   const { data: customerDetail } = useCustomerDetail(

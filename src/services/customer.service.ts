@@ -12,7 +12,7 @@ import {
   UpdateCustomerMemberPayload,
   ErpSource,
 } from '../types/api'
-import apiClient, { apiClientZomzem, generateIdempotencyKey, getApiClient } from './apiClient'
+import apiClient, { generateIdempotencyKey, getActiveErp, getApiClient } from './apiClient'
 
 export interface CustomerQueryParams {
   customer_status?: CustomerStatusType
@@ -87,62 +87,17 @@ export const customerService = {
   },
 
   /**
-   * Lấy danh sách khách hàng từ ERP kèm bộ lọc và phân trang (Hỗ trợ lọc theo nguồn: 'locnuoc365' | 'zomzem' | 'all')
-   * Phương án A: Gọi song song 2 server, gộp và sắp xếp theo lịch hẹn gọi lại gần nhất,
-   * sau đó cắt lát (Client-side slice) chuẩn theo pageSize của trang để phân trang chuẩn tuyệt đối.
+   * Lấy danh sách khách hàng từ hệ thống ERP đang đăng nhập kèm bộ lọc và phân trang chuẩn server-side
    */
   async getCustomers(params?: CustomerQueryParams): Promise<ApiPaginatedResult<CustomerDto>> {
     const page = params?.page || 1
     const pageSize = params?.page_size || 10
-    const sourceFilter = params?.source_erp || 'all'
-
-    // 1. Nếu lọc đích danh 1 nguồn cụ thể: phân trang trực tiếp chuẩn xác theo server đó
-    if (sourceFilter === 'locnuoc365') {
-      return this._fetchCustomersSingle(apiClient, params, 'locnuoc365', page, pageSize)
-    }
-
-    if (sourceFilter === 'zomzem') {
-      return this._fetchCustomersSingle(apiClientZomzem, params, 'zomzem', page, pageSize)
-    }
-
-    // 2. Mặc định 'all' (Phương án A):
-    // Gọi song song cả 2 server để lấy dữ liệu.
-    // Tải với fetchLength bao phủ đầy đủ các trang tới trang hiện tại (tối thiểu 100 khách)
-    const fetchLength = Math.max(page * pageSize, 100)
-
-    const [ln365Res, zomzemRes] = await Promise.allSettled([
-      this._fetchCustomersSingle(apiClient, params, 'locnuoc365', 1, fetchLength),
-      this._fetchCustomersSingle(apiClientZomzem, params, 'zomzem', 1, fetchLength),
-    ])
-
-    const ln365 = ln365Res.status === 'fulfilled' ? ln365Res.value : { items: [], total: 0 }
-    const zomzem = zomzemRes.status === 'fulfilled' ? zomzemRes.value : { items: [], total: 0 }
-
-    const combinedItems = [...ln365.items, ...zomzem.items]
-    // Sắp xếp khách hàng: ưu tiên có lịch gọi lại gần nhất (next_care_at), hoặc lần liên hệ gần nhất, hoặc customer_id
-    combinedItems.sort((a, b) => {
-      if (a.next_care_at && b.next_care_at) {
-        return new Date(a.next_care_at).getTime() - new Date(b.next_care_at).getTime()
-      }
-      if (a.next_care_at) return -1
-      if (b.next_care_at) return 1
-      return (Number(b.customer_id) || 0) - (Number(a.customer_id) || 0)
-    })
-
-    const totalCount = ln365.total + zomzem.total
-
-    // Cắt lát đúng pageSize cho trang hiện tại theo Phương án A
-    const startIndex = (page - 1) * pageSize
-    const paginatedItems = combinedItems.slice(startIndex, startIndex + pageSize)
-
-    return {
-      items: paginatedItems,
-      total: totalCount,
-    }
+    const activeErp = getActiveErp()
+    return this._fetchCustomersSingle(apiClient, params, activeErp, page, pageSize)
   },
 
   /**
-   * Lấy chi tiết thông tin khách hàng từ đúng server ERP
+   * Lấy chi tiết thông tin khách hàng từ hệ thống ERP đang đăng nhập
    */
   async getCustomerDetail(customerId: number, source_erp?: ErpSource): Promise<CustomerDetailDto> {
     const client = getApiClient(source_erp)
@@ -152,7 +107,7 @@ export const customerService = {
     const detail = response?.result || response
     return {
       ...detail,
-      source_erp: source_erp || detail?.source_erp || 'locnuoc365',
+      source_erp: source_erp || detail?.source_erp || getActiveErp(),
     }
   },
 

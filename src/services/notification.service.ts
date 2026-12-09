@@ -1,6 +1,6 @@
 import { API_ENDPOINTS } from '../constants/apiEndpoints'
 import { AppNotification } from '../types/api'
-import apiClient, { apiClientZomzem } from './apiClient'
+import apiClient from './apiClient'
 
 export const notificationService = {
   /**
@@ -90,30 +90,12 @@ export const notificationService = {
   },
 
   /**
-   * Tải danh sách thông báo người dùng từ cả 2 máy chủ ERP (LocNuoc365 & Zomzem)
+   * Tải danh sách thông báo người dùng từ máy chủ ERP đang đăng nhập
    */
   async getNotifications(): Promise<AppNotification[]> {
     try {
-      const [ln365Settled, zomzemSettled] = await Promise.allSettled([
-        apiClient.post(API_ENDPOINTS.NOTIFICATIONS, {}),
-        apiClientZomzem.post(API_ENDPOINTS.NOTIFICATIONS, {}),
-      ])
-
-      const ln365Res = ln365Settled.status === 'fulfilled' ? ln365Settled.value : null
-      const zomzemRes = zomzemSettled.status === 'fulfilled' ? zomzemSettled.value : null
-
-      const list1 = this._parseNotifications(ln365Res)
-      const list2 = this._parseNotifications(zomzemRes)
-
-      const map = new Map<string | number, AppNotification>()
-      list1.forEach((item) => map.set(item.id, item))
-      list2.forEach((item) => {
-        if (!map.has(item.id)) {
-          map.set(item.id, item)
-        }
-      })
-
-      return Array.from(map.values())
+      const response = await apiClient.post(API_ENDPOINTS.NOTIFICATIONS, {})
+      return this._parseNotifications(response)
     } catch (err) {
       console.warn('Lỗi khi tải thông báo từ ERP:', err)
       return []
@@ -121,7 +103,7 @@ export const notificationService = {
   },
 
   /**
-   * Đánh dấu thông báo đã đọc lên cả 2 máy chủ ERP (API 07: POST /api/mask-notify-as-read)
+   * Đánh dấu thông báo đã đọc trên máy chủ ERP đang đăng nhập (API 07: POST /api/mask-notify-as-read)
    * @param notificationId ID thông báo cần đánh dấu (bỏ trống nếu đánh dấu tất cả)
    */
   async markAsRead(notificationId?: number | string): Promise<boolean> {
@@ -131,10 +113,7 @@ export const notificationService = {
         payload.id = notificationId
         payload.notification_id = notificationId
       }
-      await Promise.allSettled([
-        apiClient.post(API_ENDPOINTS.MASK_NOTIFY_READ, payload),
-        apiClientZomzem.post(API_ENDPOINTS.MASK_NOTIFY_READ, payload),
-      ])
+      await apiClient.post(API_ENDPOINTS.MASK_NOTIFY_READ, payload)
       return true
     } catch (err) {
       console.warn('Lỗi khi đánh dấu thông báo đã đọc:', err)

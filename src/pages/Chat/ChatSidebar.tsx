@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react'
 import { ChevronDown, Loader2, Search, Users, X } from 'lucide-react'
 import { ContactItem } from './types'
 import { getInitials } from './chatUtils'
+import { getCurrentInstanceUrl } from '../../services/apiClient'
 
 interface ChatSidebarProps {
   contactList: ContactItem[]
@@ -68,7 +69,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
         avatarUrl: ac.avatar
           ? ac.avatar.startsWith('http')
             ? ac.avatar
-            : `https://locnuoc365.xyz${ac.avatar}`
+            : `${getCurrentInstanceUrl()}${ac.avatar}`
           : null,
       }))
 

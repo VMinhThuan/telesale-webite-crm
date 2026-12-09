@@ -1,8 +1,10 @@
 import { API_ENDPOINTS } from '../constants/apiEndpoints'
 import { UserProfile } from '../store/useAuthStore'
+import { ErpSource } from '../types/api'
 import apiClient, {
-  apiClientZomzem,
   clearStoredAuth,
+  getActiveErp,
+  setActiveErp,
   setStoredToken,
   setStoredUser,
 } from './apiClient'
@@ -10,11 +12,12 @@ import apiClient, {
 export interface LoginCredentials {
   username: string
   password?: string
+  erpSource?: ErpSource
 }
 
 export interface LoginResponse {
   access_token: string
-  zomzem_token?: string
+  erp_source: ErpSource
   token_type?: string
   user: UserProfile
 }
@@ -43,26 +46,20 @@ export function determinePhanQuyen(raw: any): 'admin' | 'truong_nhom' | 'nhan_vi
 
 export const authService = {
   /**
-   * Đăng nhập lấy access_token từ hệ thống ERP (gọi song song cả LocNuoc365 và Zomzem)
+   * Đăng nhập lấy access_token từ đúng 1 hệ thống ERP đã chọn (LocNuoc365 hoặc Zomzem)
    */
   async login(credentials: LoginCredentials): Promise<LoginResponse> {
-    // Đăng nhập song song 2 hệ thống với cùng thông tin tài khoản
-    const [ln365Settled, zomzemSettled] = await Promise.allSettled([
-      apiClient.post<any, any>(API_ENDPOINTS.AUTH_LOGIN, {
-        username: credentials.username,
-        password: credentials.password,
-      }),
-      apiClientZomzem.post<any, any>(API_ENDPOINTS.AUTH_LOGIN, {
-        username: credentials.username,
-        password: credentials.password,
-      }),
-    ])
+    const targetErp: ErpSource = credentials.erpSource || getActiveErp()
 
-    // 1. Kiểm tra kết quả từ hệ thống chính LocNuoc365
-    if (ln365Settled.status === 'rejected') {
-      throw ln365Settled.reason
-    }
-    const response = ln365Settled.value
+    // Thiết lập hệ thống ERP đang hoạt động trước khi gọi API đăng nhập
+    setActiveErp(targetErp)
+    // Xóa token cũ trước khi xác thực mới để không lẫn phiên
+    clearStoredAuth()
+
+    const response = await apiClient.post<any, any>(API_ENDPOINTS.AUTH_LOGIN, {
+      username: credentials.username,
+      password: credentials.password,
+    })
 
     if (!response || response.success === false || response.error) {
       const errorMsg =
@@ -73,7 +70,7 @@ export const authService = {
       throw new Error(errorMsg)
     }
 
-    // 2. Trích xuất access_token chính thức từ LocNuoc365
+    // Trích xuất access_token từ hệ thống ERP đã chọn
     const token =
       response.access_token ||
       response.token ||
@@ -92,29 +89,7 @@ export const authService = {
       throw new Error(errorMsg)
     }
 
-    setStoredToken(token, 'locnuoc365')
-
-    // 3. Trích xuất và lưu access_token phụ từ Zomzem (nếu đăng nhập Zomzem thành công)
-    let zomzemToken: string | null = null
-    if (zomzemSettled.status === 'fulfilled') {
-      const zzResponse = zomzemSettled.value
-      if (zzResponse && zzResponse.success !== false && !zzResponse.error) {
-        const zzToken =
-          zzResponse.access_token ||
-          zzResponse.token ||
-          zzResponse.result?.access_token ||
-          zzResponse.result?.token ||
-          zzResponse.data?.access_token ||
-          zzResponse.data?.token
-        if (zzToken && typeof zzToken === 'string') {
-          zomzemToken = zzToken
-          setStoredToken(zzToken, 'zomzem')
-          console.log('[Multi-ERP] Đăng nhập Zomzem thành công song song!')
-        }
-      }
-    } else {
-      console.warn('[Multi-ERP] Đăng nhập Zomzem tạm thời chưa khả dụng:', zomzemSettled.reason)
-    }
+    setStoredToken(token, targetErp)
 
     const userRaw = response.user || response.result?.user || response.result || {}
     const phanQuyen = determinePhanQuyen(userRaw)
@@ -133,20 +108,17 @@ export const authService = {
 
     return {
       access_token: token,
-      zomzem_token: zomzemToken || undefined,
+      erp_source: targetErp,
       user,
     }
   },
 
   /**
-   * Đăng xuất hủy phiên làm việc trên cả 2 hệ thống ERP
+   * Đăng xuất hủy phiên làm việc trên hệ thống ERP đang đăng nhập
    */
   async logout(): Promise<void> {
     try {
-      await Promise.allSettled([
-        apiClient.post(API_ENDPOINTS.AUTH_LOGOUT),
-        apiClientZomzem.post(API_ENDPOINTS.AUTH_LOGOUT),
-      ])
+      await apiClient.post(API_ENDPOINTS.AUTH_LOGOUT)
     } catch (err) {
       console.warn('Lỗi khi gọi API đăng xuất:', err)
     } finally {

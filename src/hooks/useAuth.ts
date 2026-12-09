@@ -23,11 +23,11 @@ export function useUserLists(params?: {
 
 export function useAuth() {
   const queryClient = useQueryClient()
-  const { user, token, isAuthenticated, login, logout, updateUser } = useAuthStore()
+  const { user, token, activeErp, isAuthenticated, login, logout, updateUser, setActiveErp } = useAuthStore()
 
   // Query lấy thông tin cá nhân và cấu hình SIP
   const userInfoQuery = useQuery({
-    queryKey: queryKeys.auth.user(),
+    queryKey: [...queryKeys.auth.user(), activeErp],
     queryFn: () => authService.getUserInfo(),
     enabled: isAuthenticated,
     staleTime: 1000 * 60 * 15, // 15 phút
@@ -40,7 +40,7 @@ export function useAuth() {
     }
   }, [userInfoQuery.data, updateUser])
 
-  // Mutation đăng nhập: Đảm bảo nạp ngay profile và cấu hình SIP đầy đủ
+  // Mutation đăng nhập: Đảm bảo nạp ngay profile và cấu hình SIP đầy đủ từ đúng ERP đã chọn
   const loginMutation = useMutation({
     mutationFn: async (credentials: LoginCredentials) => {
       const loginRes = await authService.login(credentials)
@@ -48,7 +48,7 @@ export function useAuth() {
         const fullProfile = await authService.getUserInfo()
         return {
           access_token: loginRes.access_token,
-          zomzem_token: loginRes.zomzem_token,
+          erp_source: loginRes.erp_source,
           user: fullProfile,
         }
       } catch {
@@ -56,7 +56,8 @@ export function useAuth() {
       }
     },
     onSuccess: (data) => {
-      login(data.access_token, data.user, data.zomzem_token)
+      queryClient.clear()
+      login(data.access_token, data.user, data.erp_source)
       queryClient.invalidateQueries({ queryKey: queryKeys.auth.user() })
       notify(`Đăng nhập thành công! Xin chào ${data.user.name}`)
     },
@@ -90,6 +91,8 @@ export function useAuth() {
   return {
     user: userInfoQuery.data || user,
     token,
+    activeErp,
+    setActiveErp,
     isAuthenticated,
     isLoadingUser: userInfoQuery.isLoading,
     loginMutation,

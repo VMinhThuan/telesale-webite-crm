@@ -7,6 +7,7 @@ import {
 } from '../../hooks/useChat'
 import { useAuth, useUserLists } from '../../hooks/useAuth'
 import { notify } from '../../utils/notify'
+import { getCurrentInstanceUrl } from '../../services/apiClient'
 import { ContactItem, LightboxImage } from './types'
 import { formatConversationTime } from './chatUtils'
 import { ChatSidebar } from './ChatSidebar'
@@ -77,7 +78,7 @@ export const Chat: React.FC = () => {
       const avatarUrl = t.avatar
         ? t.avatar.startsWith('http')
           ? t.avatar
-          : `https://locnuoc365.xyz${t.avatar}`
+          : `${getCurrentInstanceUrl()}${t.avatar}`
         : null
 
       const unread = t.unread_count && Number(t.unread_count) > 0 ? String(t.unread_count) : ''

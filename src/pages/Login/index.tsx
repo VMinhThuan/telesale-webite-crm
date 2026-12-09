@@ -1,7 +1,9 @@
 import React, { useState } from 'react'
 import {
   AlertCircle,
+  Building2,
   CheckCircle2,
+  Droplets,
   Eye,
   EyeOff,
   Headphones,
@@ -13,18 +15,29 @@ import {
 } from 'lucide-react'
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
+import { ERP_INSTANCES, getActiveErp } from '../../services/apiClient'
+import { ErpSource } from '../../types/api'
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams] = useSearchParams()
-  const { login, isAuthenticated, loginMutation } = useAuth()
+  const { login, isAuthenticated, loginMutation, activeErp, setActiveErp } = useAuth()
 
+  const [selectedErp, setSelectedErp] = useState<ErpSource>(() => activeErp || getActiveErp())
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [rememberMe, setRememberMe] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
+
+  const currentErpMeta = ERP_INSTANCES[selectedErp]
+
+  const handleSelectErp = (erp: ErpSource) => {
+    setSelectedErp(erp)
+    setActiveErp(erp)
+    if (errorMessage) setErrorMessage('')
+  }
 
   // Kiểm tra cờ hết hạn phiên làm việc từ query param hoặc state
   const isSessionExpired =
@@ -59,6 +72,7 @@ export const LoginPage: React.FC = () => {
       const res = await login({
         username: username.trim(),
         password: password.trim(),
+        erpSource: selectedErp,
       })
       if (!res?.access_token) {
         setErrorMessage('Đăng nhập thất bại: Không nhận được access_token từ máy chủ.')
@@ -132,7 +146,7 @@ export const LoginPage: React.FC = () => {
             </div>
           </div>
           <p style={{ color: '#93c5fd', fontSize: '13px', margin: 0 }}>
-            Hệ thống Quản trị Telesale, Đàm thoại & Đơn hàng · Lọc Nước 365
+            Hệ thống Quản trị Telesale, Đàm thoại & Đơn hàng · {currentErpMeta.name}
           </p>
         </div>
 
@@ -228,7 +242,7 @@ export const LoginPage: React.FC = () => {
             alignItems: 'center',
           }}
         >
-          <span>© 2026 LocNuoc365 Group</span>
+          <span>© 2026 {currentErpMeta.name}</span>
           <span>Hotline IT: </span>
         </div>
       </div>
@@ -280,8 +294,63 @@ export const LoginPage: React.FC = () => {
                 letterSpacing: '-0.3px',
               }}
             >
-              Đăng nhập Thay Lõi Tại Nhà
+              Đăng nhập {currentErpMeta.name}
             </h2>
+            <p style={{ margin: 0, fontSize: '12.5px', color: '#64748b' }}>
+              Chọn hệ thống làm việc trước khi đăng nhập
+            </p>
+          </div>
+
+          {/* Bộ chuyển chọn hệ thống ERP độc lập: Lọc Nước 365 | Zomzem */}
+          <div
+            role="group"
+            aria-label="Chọn hệ thống đăng nhập"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '8px',
+              padding: '5px',
+              background: '#f1f5f9',
+              borderRadius: '10px',
+              border: '1px solid #e2e8f0',
+              marginBottom: '22px',
+            }}
+          >
+            {(
+              [
+                { id: 'locnuoc365' as ErpSource, label: 'Lọc Nước 365', icon: Droplets },
+                { id: 'zomzem' as ErpSource, label: 'Zomzem', icon: Building2 },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => {
+              const isSelected = selectedErp === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={loginMutation.isPending}
+                  onClick={() => handleSelectErp(id)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '7px',
+                    height: '38px',
+                    borderRadius: '7px',
+                    border: isSelected ? '1px solid #2563eb' : '1px solid transparent',
+                    background: isSelected ? '#ffffff' : 'transparent',
+                    color: isSelected ? '#1d4ed8' : '#64748b',
+                    fontSize: '13px',
+                    fontWeight: isSelected ? 700 : 600,
+                    cursor: loginMutation.isPending ? 'not-allowed' : 'pointer',
+                    boxShadow: isSelected ? '0 2px 6px rgba(37, 99, 235, 0.14)' : 'none',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  <Icon size={15} />
+                  <span>{label}</span>
+                </button>
+              )
+            })}
           </div>
 
           {/* Cảnh báo phiên làm việc hết hạn */}
@@ -524,7 +593,7 @@ export const LoginPage: React.FC = () => {
               ) : (
                 <>
                   <LogIn size={18} />
-                  <span>Đăng nhập vào hệ thống</span>
+                  <span>Đăng nhập {currentErpMeta.name}</span>
                 </>
               )}
             </button>

@@ -20,6 +20,8 @@ import {
 } from '../../../hooks/useCustomBranchConfig'
 import { validateBranchIdDuplicate } from '../../../utils/customBranchValidator'
 import { notify } from '../../../utils/notify'
+import { useAuthStore } from '../../../store/useAuthStore'
+import { ERP_INSTANCES } from '../../../services/apiClient'
 
 interface CustomBranchesModalProps {
   isOpen: boolean
@@ -32,21 +34,22 @@ export const CustomBranchesModal: React.FC<CustomBranchesModalProps> = ({
   onClose,
   campaigns = [],
 }) => {
+  const activeErp = useAuthStore((s) => s.activeErp)
+  const activeErpName = ERP_INSTANCES[activeErp]?.name || 'Lọc Nước 365'
   const { data: config, isLoading: isLoadingConfig, refetch } = useCustomBranchConfig()
   const saveMutation = useSaveCustomBranchConfigMutation()
 
-  // Danh sách các chi nhánh bổ sung hiện có
+  // Danh sách các chi nhánh bổ sung của hệ thống ERP hiện tại
   const [branchesList, setBranchesList] = useState<CustomBranchItem[]>([])
 
-  // Đồng bộ state cục bộ khi cấu hình từ hệ thống tải xong
+  // Đồng bộ state cục bộ (chỉ lấy chi nhánh thuộc activeErp; các chi nhánh ERP khác được giữ nguyên khi lưu)
   useEffect(() => {
     if (config?.branches) {
-      setBranchesList(config.branches)
+      setBranchesList(
+        config.branches.filter((b) => (b.source_erp || 'locnuoc365') === activeErp),
+      )
     }
-  }, [config])
-
-  // Lọc theo nguồn ERP trên bảng
-  const [selectedErpFilter, setSelectedErpFilter] = useState<'all' | ErpSource>('all')
+  }, [config, activeErp])
 
   // Trạng thái mở form thêm/sửa
   const [isFormOpen, setIsFormOpen] = useState(false)
@@ -57,14 +60,16 @@ export const CustomBranchesModal: React.FC<CustomBranchesModalProps> = ({
   const [inputCampaignName, setInputCampaignName] = useState<string>('')
   const [inputBranchName, setInputBranchName] = useState<string>('')
   const [inputCampaignId, setInputCampaignId] = useState<string>('')
-  const [inputSourceErp, setInputSourceErp] = useState<ErpSource>('locnuoc365')
+  const [inputSourceErp, setInputSourceErp] = useState<ErpSource>(activeErp)
   const [inputIsActive, setInputIsActive] = useState<boolean>(true)
 
-  // Đếm xem danh sách có thay đổi so với cấu hình trên máy chủ không
+  // Đếm xem danh sách chi nhánh của hệ thống hiện tại có thay đổi so với cấu hình trên máy chủ không
   const hasChanges = useMemo(() => {
-    const original = config?.branches || []
+    const original = (config?.branches || []).filter(
+      (b) => (b.source_erp || 'locnuoc365') === activeErp,
+    )
     return JSON.stringify(original) !== JSON.stringify(branchesList)
-  }, [config, branchesList])
+  }, [config, branchesList, activeErp])
 
   // Reset form
   const resetForm = () => {
@@ -73,7 +78,7 @@ export const CustomBranchesModal: React.FC<CustomBranchesModalProps> = ({
     setInputCampaignName('')
     setInputBranchName('')
     setInputCampaignId('')
-    setInputSourceErp('locnuoc365')
+    setInputSourceErp(activeErp)
     setInputIsActive(true)
     setIsFormOpen(false)
   }
@@ -214,13 +219,16 @@ export const CustomBranchesModal: React.FC<CustomBranchesModalProps> = ({
     )
   }
 
-  // Lưu toàn bộ cấu hình vào máy chủ hệ thống
+  // Lưu toàn bộ cấu hình vào máy chủ hệ thống (bảo toàn chi nhánh bổ sung của hệ thống ERP còn lại)
   const handleSaveConfig = async () => {
     try {
+      const otherErpBranches = (config?.branches || []).filter(
+        (b) => (b.source_erp || 'locnuoc365') !== activeErp,
+      )
       await saveMutation.mutateAsync({
         version: config?.version || '1.0',
         updatedAt: new Date().toISOString(),
-        branches: branchesList,
+        branches: [...otherErpBranches, ...branchesList],
         branchAddresses: config?.branchAddresses || {},
       })
     } catch {
@@ -228,11 +236,8 @@ export const CustomBranchesModal: React.FC<CustomBranchesModalProps> = ({
     }
   }
 
-  // Danh sách sau khi lọc
-  const filteredBranches = useMemo(() => {
-    if (selectedErpFilter === 'all') return branchesList
-    return branchesList.filter((b) => b.source_erp === selectedErpFilter)
-  }, [branchesList, selectedErpFilter])
+  // Danh sách hiển thị của hệ thống hiện tại
+  const filteredBranches = branchesList
 
   if (!isOpen) return null
 
@@ -385,65 +390,24 @@ export const CustomBranchesModal: React.FC<CustomBranchesModalProps> = ({
               gap: '14px',
             }}
           >
-            {/* Bộ lọc nguồn */}
+            {/* Nhãn hệ thống ERP đang đăng nhập */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <span style={{ fontSize: '13px', fontWeight: 600, color: '#64748b' }}>
-                Nguồn hệ thống:
+                Hệ thống hiện tại:
               </span>
-              <button
-                type="button"
-                onClick={() => setSelectedErpFilter('all')}
+              <span
                 style={{
-                  padding: '7px 15px',
+                  padding: '6px 14px',
                   borderRadius: '8px',
                   fontSize: '13px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: '1.5px solid',
-                  borderColor: selectedErpFilter === 'all' ? '#2563eb' : '#cbd5e1',
-                  background: selectedErpFilter === 'all' ? '#eff6ff' : '#ffffff',
-                  color: selectedErpFilter === 'all' ? '#1d4ed8' : '#475569',
-                  transition: 'all 0.15s ease',
+                  fontWeight: 700,
+                  border: '1.5px solid #2563eb',
+                  background: '#eff6ff',
+                  color: '#1d4ed8',
                 }}
               >
-                Tất cả ({branchesList.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedErpFilter('locnuoc365')}
-                style={{
-                  padding: '7px 15px',
-                  borderRadius: '8px',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: '1.5px solid',
-                  borderColor: selectedErpFilter === 'locnuoc365' ? '#0284c7' : '#cbd5e1',
-                  background: selectedErpFilter === 'locnuoc365' ? '#f0f9ff' : '#ffffff',
-                  color: selectedErpFilter === 'locnuoc365' ? '#0369a1' : '#475569',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                Lọc Nước 365 ({branchesList.filter((b) => b.source_erp === 'locnuoc365').length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedErpFilter('zomzem')}
-                style={{
-                  padding: '7px 15px',
-                  borderRadius: '8px',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: '1.5px solid',
-                  borderColor: selectedErpFilter === 'zomzem' ? '#7e22ce' : '#cbd5e1',
-                  background: selectedErpFilter === 'zomzem' ? '#faf5ff' : '#ffffff',
-                  color: selectedErpFilter === 'zomzem' ? '#6b21a8' : '#475569',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                Zomzem ({branchesList.filter((b) => b.source_erp === 'zomzem').length})
-              </button>
+                {activeErpName} ({branchesList.length})
+              </span>
             </div>
 
             {/* Nút mở form thêm mới */}
@@ -575,24 +539,22 @@ export const CustomBranchesModal: React.FC<CustomBranchesModalProps> = ({
                   >
                     Nguồn hệ thống <span style={{ color: '#ef4444' }}>*</span>
                   </label>
-                  <select
-                    value={inputSourceErp}
-                    onChange={(e) => setInputSourceErp(e.target.value as ErpSource)}
+                  <input
+                    type="text"
+                    value={activeErpName}
+                    disabled
                     style={{
                       width: '100%',
                       padding: '10px 14px',
                       borderRadius: '8px',
-                      border: '1.5px solid #cbd5e1',
+                      border: '1.5px solid #e2e8f0',
                       fontSize: '14px',
-                      fontWeight: 500,
-                      outline: 'none',
-                      background: '#ffffff',
-                      cursor: 'pointer',
+                      fontWeight: 600,
+                      color: '#334155',
+                      background: '#f1f5f9',
+                      cursor: 'not-allowed',
                     }}
-                  >
-                    <option value="locnuoc365">Lọc Nước 365 (locnuoc365)</option>
-                    <option value="zomzem">Zomzem (zomzem)</option>
-                  </select>
+                  />
                 </div>
 
                 {/* 3. Ô nhập Mã chiến dịch (campaign_id) - Tùy chọn */}
@@ -880,7 +842,7 @@ export const CustomBranchesModal: React.FC<CustomBranchesModalProps> = ({
                     <td colSpan={7} style={{ padding: '42px 20px', textAlign: 'center', color: '#94a3b8' }}>
                       <Building2 size={34} style={{ margin: '0 auto 10px', color: '#cbd5e1' }} />
                       <p style={{ margin: '0 0 12px 0', fontSize: '14px', color: '#64748b' }}>
-                        Chưa có chi nhánh bổ sung nào{selectedErpFilter !== 'all' ? ' cho nguồn này' : ''}.
+                        Chưa có chi nhánh bổ sung nào cho {activeErpName}.
                       </p>
                       <button
                         type="button"

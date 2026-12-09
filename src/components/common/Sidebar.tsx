@@ -20,6 +20,7 @@ import { useAuthStore } from '../../store/useAuthStore'
 import { useChatThreads } from '../../hooks/useChat'
 import { SidebarBanner } from './SidebarBanner'
 import { determinePhanQuyen } from '../../services/auth.service'
+import { ERP_INSTANCES } from '../../services/apiClient'
 
 interface NavItemDef {
   label: string
@@ -71,6 +72,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // Theo dõi số tin nhắn chưa đọc thực tế từ API chats khi đã đăng nhập
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const user = useAuthStore((s) => s.user)
+  const activeErp = useAuthStore((s) => s.activeErp)
   const { data: threadsData } = useChatThreads(1, 20, Boolean(isAuthenticated))
 
   // Phân quyền: Chỉ admin và trưởng nhóm mới được xem màn hình Báo cáo; chỉ Admin mới được xem Quản lý nhân viên
@@ -147,7 +149,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       <div className="workspace">
         <span className="workspace-dot" />
-        <em>KHÔNG GIAN LÀM VIỆC</em>
+        <em>{ERP_INSTANCES[activeErp]?.name.toUpperCase() || 'KHÔNG GIAN LÀM VIỆC'}</em>
       </div>
 
       <nav>

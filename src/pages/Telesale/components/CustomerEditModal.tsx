@@ -19,6 +19,7 @@ import {
 } from '../../../hooks/useCustomers'
 import { useEnums } from '../../../hooks/useEnums'
 import { notify } from '../../../utils/notify'
+import { getActiveErp } from '../../../services/apiClient'
 
 export interface CustomerEditModalProps {
   isOpen: boolean
@@ -46,7 +47,7 @@ export const CustomerEditModal: React.FC<CustomerEditModalProps> = ({
   onSave,
   source_erp,
 }) => {
-  const effectiveSourceErp: ErpSource = customer?.source_erp || source_erp || 'locnuoc365'
+  const effectiveSourceErp: ErpSource = customer?.source_erp || source_erp || getActiveErp()
 
   // 1. Tải danh mục quan hệ từ ERP
   const { relationships } = useEnums(['relationship'])
