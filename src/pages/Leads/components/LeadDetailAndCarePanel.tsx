@@ -3,7 +3,6 @@ import {
   Building2,
   CalendarCheck,
   CalendarDays,
-  ChevronDown,
   CircleX,
   Clock3,
   MapPin,
@@ -16,7 +15,6 @@ import {
   UserRound,
   Voicemail,
 } from 'lucide-react'
-import clsx from 'clsx'
 import { useCustomerDetail, useSaveCareLogMutation } from '../../../hooks/useCustomers'
 import { useCampaigns } from '../../../hooks/useTelesale'
 import { useBranchSlots } from '../../../hooks/useOrders'
@@ -24,7 +22,13 @@ import { useMakeCall } from '../../../hooks/useMakeCall'
 import { useAuthStore } from '../../../store/useAuthStore'
 import { CallActionControl } from '../../../components/common/CallActionControl'
 import { useEnums } from '../../../hooks/useEnums'
+import {
+  useAssignKanbanCustomerMutation,
+  useKanbanConfig,
+  useRemoveKanbanAssignmentMutation,
+} from '../../../hooks/useKanbanConfig'
 import { BranchSlotDto, ErpSource } from '../../../types/api'
+import { resolveCustomerColumnId } from '../../../types/kanbanConfig'
 import { DialogState } from '../../../types'
 import { formatDate, formatVND } from '../../../utils/formatters'
 import { notify } from '../../../utils/notify'
@@ -48,19 +52,27 @@ export interface LeadDetailAndCarePanelProps {
   customerId: number | null
   onOpenDialog?: (dialog: DialogState) => void
   source_erp?: ErpSource
+  forcedStageId?: string | null
+  onClearForcedStage?: () => void
 }
 
 export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
   customerId,
   onOpenDialog: _onOpenDialog,
   source_erp,
+  forcedStageId,
+  onClearForcedStage,
 }) => {
   const { data: customerDetail } = useCustomerDetail(customerId || undefined, source_erp)
   const saveCareLogMutation = useSaveCareLogMutation()
   const { data: campaignsData } = useCampaigns()
-  const userBranchId = useAuthStore((s) => s.user?.branchId)
+  const currentUser = useAuthStore((s) => s.user)
+  const userBranchId = currentUser?.branchId
   const activeErp = useAuthStore((s) => s.activeErp)
   const { services: serviceOptions = [] } = useEnums()
+  const { columns: kanbanColumns, customColumns, assignments } = useKanbanConfig()
+  const assignKanbanMutation = useAssignKanbanCustomerMutation()
+  const removeKanbanAssignmentMutation = useRemoveKanbanAssignmentMutation()
   const { makeCall, isDialing } = useMakeCall()
   const [selectedMemberId, setSelectedMemberId] = useState<number | undefined>(undefined)
 
@@ -88,7 +100,25 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
     return Array.from(map.values())
   }, [campaignsData, userBranchId, activeErp])
 
-  const [outcome, setOutcome] = useState<'consulting' | 'scheduled' | 'closed' | 'no_need' | 'unreachable'>('consulting')
+  // Giai đoạn / Kết quả chăm sóc hiện tại (hỗ trợ cả cột mặc định ERP lẫn cột Kanban Admin tạo thêm)
+  const [selectedStageId, setSelectedStageId] = useState<string>('consulting')
+  const selectedCustomColumn = useMemo(
+    () => customColumns.find((c) => c.id === selectedStageId) || null,
+    [customColumns, selectedStageId],
+  )
+  const outcome: 'consulting' | 'callback' | 'scheduled' | 'closed' | 'no_need' | 'unreachable' =
+    selectedCustomColumn
+      ? 'consulting'
+      : (selectedStageId as 'consulting' | 'callback' | 'scheduled' | 'closed' | 'no_need' | 'unreachable')
+
+  // Tên cột/giai đoạn hiện tại của khách đang xem
+  const currentStageTitle = useMemo(() => {
+    if (!customerDetail) return 'Đang tư vấn'
+    const colId = resolveCustomerColumnId(customerDetail, kanbanColumns, assignments, activeErp)
+    const found = kanbanColumns.find((c) => c.id === colId)
+    return found?.title || 'Đang tư vấn'
+  }, [customerDetail, kanbanColumns, assignments, activeErp])
+
   const [nextCareDate, setNextCareDate] = useState('')
   const [nextCareTime, setNextCareTime] = useState('')
   const [note, setNote] = useState('')
@@ -157,6 +187,13 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
         setSelectedMemberId(undefined)
       }
       setNote(customerDetail.note || '')
+      const resolvedColId = resolveCustomerColumnId(
+        customerDetail,
+        kanbanColumns,
+        assignments,
+        activeErp,
+      )
+      setSelectedStageId(resolvedColId)
       if (customerDetail.next_care_at) {
         const d = dayjs(customerDetail.next_care_at)
         if (d.isValid() && d.year() >= 1970 && d.year() <= 2100) {
@@ -172,7 +209,18 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
         setNextCareTime('')
       }
     }
-  }, [customerDetail])
+  }, [customerDetail, kanbanColumns, assignments, activeErp])
+
+  // Nhận yêu cầu bật sẵn giai đoạn khi người dùng kéo thả thẻ (VD: kéo sang Đã tạo đơn)
+  useEffect(() => {
+    if (forcedStageId) {
+      setSelectedStageId(forcedStageId)
+      if (forcedStageId === 'closed' && !nextCareDate) {
+        setNextCareDate(dayjs().format('YYYY-MM-DD'))
+      }
+      onClearForcedStage?.()
+    }
+  }, [forcedStageId, nextCareDate, onClearForcedStage])
 
   const handleSaveCare = async () => {
     if (isSubmittingCareRef.current) return
@@ -182,8 +230,9 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
       return
     }
 
-    // 1. Ràng buộc Lịch hẹn (next_care_at): Bắt buộc khi 'consulting', 'scheduled'
-    const isAppointmentRequired = ['consulting', 'scheduled'].includes(outcome)
+    // 1. Ràng buộc Lịch hẹn (next_care_at): Bắt buộc khi 'consulting', 'callback', 'scheduled' hoặc cột Kanban tùy chỉnh
+    const isAppointmentRequired =
+      Boolean(selectedCustomColumn) || ['consulting', 'callback', 'scheduled'].includes(outcome)
     if (isAppointmentRequired) {
       if (!nextCareDate) {
         notify('Vui lòng chọn Ngày hẹn cho khách hàng (bắt buộc với kết quả này).')
@@ -234,6 +283,7 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
         ? `${nextCareDate} ${nextCareTime || '09:00'}:00`
         : undefined
 
+      const targetErp = source_erp || customerDetail?.source_erp || activeErp
       await saveCareLogMutation.mutateAsync({
         customerId,
         payload: {
@@ -249,8 +299,31 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
           idempotencyKey: outcome === 'closed' ? currentCareKeyRef.current : undefined,
         },
         idempotencyKey: outcome === 'closed' ? currentCareKeyRef.current : undefined,
-        source_erp: source_erp || customerDetail?.source_erp,
+        source_erp: targetErp,
       })
+
+      // Đồng bộ phân loại cột Kanban lên Cloudflare R2
+      if (selectedCustomColumn && customerDetail) {
+        await assignKanbanMutation.mutateAsync({
+          customer_id: customerDetail.customer_id,
+          column_id: selectedCustomColumn.id,
+          source_erp: targetErp,
+          customer_code: customerDetail.customer_code,
+          customer_name: customerDetail.customer_name,
+          phone_masked: customerDetail.phone_masked,
+          district: customerDetail.district,
+          province: customerDetail.province,
+          next_care_at: nextCareAtFormatted || customerDetail.next_care_at,
+          last_contact_at: new Date().toISOString(),
+          note: note.trim() || customerDetail.note,
+          assigned_by: currentUser?.name || currentUser?.username,
+        })
+      } else {
+        await removeKanbanAssignmentMutation.mutateAsync({
+          customerId,
+          sourceErp: targetErp,
+        })
+      }
 
       if (outcome === 'closed') {
         setSelectedServices([])
@@ -295,7 +368,7 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
   return (
     <>
       {/* 1. HỒ SƠ KHÁCH HÀNG */}
-      <section className="call-panel lead-detail">
+      <section className="call-panel lead-detail lead-detail-compact">
         <div className="call-panel-heading">
           <div>
             <p className="eyebrow">HỒ SƠ KHÁCH HÀNG</p>
@@ -358,29 +431,16 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
           <span>
             Thay lõi gần nhất <b>{formatDate(customerDetail?.last_filter_change_at)}</b>
           </span>
-          {customerDetail?.customer_status_reason && (
-            <span>
-              Lý do phân loại{' '}
-              <b style={{ color: '#0284c7' }}>
-                {customerDetail.customer_status_reason}
-              </b>
-            </span>
-          )}
           <span>
-            Trạng thái{' '}
+            Giai đoạn{' '}
             <b className="amber-text">
-              <Timer size={13} />{' '}
-              {customerDetail?.care_status === 'scheduled'
-                ? 'Đã hẹn lịch'
-                : customerDetail?.care_status === 'callback'
-                  ? 'Cần gọi lại'
-                  : 'Đang tư vấn'}
+              <Timer size={13} /> {currentStageTitle}
             </b>
           </span>
         </div>
 
-        {/* Danh sách thành viên gia đình / liên hệ */}
-        {customerDetail?.members && customerDetail.members.length > 0 && (
+        {/* Chỉ hiển thị khối chọn thành viên khi khách hàng có từ 2 người liên hệ trở lên */}
+        {customerDetail?.members && customerDetail.members.length > 1 && (
           <div style={{ margin: '12px 16px 0', paddingTop: '10px', borderTop: '1px dashed #e2e8f0' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
               <p style={{ fontSize: '11px', fontWeight: 600, color: '#475569', margin: 0 }}>
@@ -480,46 +540,76 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
         />
       </section>
 
-      {/* 2. CẬP NHẬT CHĂM SÓC KHÁCH HÀNG */}
+      {/* 2. BÁO CÁO SAU CUỘC GỌI / CHĂM SÓC KHÁCH HÀNG */}
       <section className="call-panel care-form">
         <div className="call-panel-heading">
           <div>
-            <p className="eyebrow">CẬP NHẬT</p>
+            <p className="eyebrow">BÁO CÁO SAU CUỘC GỌI</p>
             <h2>Chăm sóc khách hàng</h2>
           </div>
         </div>
 
-        <p className="result-label">Kết quả chăm sóc</p>
-        <div className="result-grid lead-outcomes">
-          {careOutcomes.map(({ key, label, icon: Icon, tone }) => (
-            <button
-              key={key}
-              type="button"
-              className={clsx(tone, { chosen: outcome === key })}
-              style={key === 'unreachable' ? { gridColumn: 'span 2' } : undefined}
-              onClick={() => {
-                setOutcome(key)
-                if (key === 'closed' && !nextCareDate) {
-                  setNextCareDate(dayjs().format('YYYY-MM-DD'))
-                }
-              }}
-            >
-              <Icon size={17} />
-              {label}
-            </button>
-          ))}
+        {/* Dropdown Kết quả chăm sóc / Giai đoạn Kanban (bao gồm cả cột Admin tạo thêm) */}
+        <div style={{ padding: '0 16px 12px' }}>
+          <label
+            style={{
+              display: 'block',
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#516987',
+              marginBottom: '6px',
+            }}
+          >
+            Kết quả chăm sóc / Cột Kanban
+          </label>
+          <select
+            value={selectedStageId}
+            onChange={(e) => {
+              const val = e.target.value
+              setSelectedStageId(val)
+              if (val === 'closed' && !nextCareDate) {
+                setNextCareDate(dayjs().format('YYYY-MM-DD'))
+              }
+            }}
+            style={{
+              width: '100%',
+              height: '38px',
+              padding: '0 10px',
+              borderRadius: '7px',
+              border: '1px solid #d7e2f0',
+              background: '#ffffff',
+              color: '#1a335f',
+              fontSize: '12px',
+              fontWeight: 600,
+              outline: 'none',
+              cursor: 'pointer',
+            }}
+          >
+            <optgroup label="Các giai đoạn trên Bảng Kanban">
+              {kanbanColumns.map((col) => (
+                <option key={col.id} value={col.id}>
+                  {col.title}
+                  {!col.isDefault ? ' (Cột tùy chỉnh)' : ''}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Kết quả khác">
+              <option value="unreachable">Không liên lạc được</option>
+              <option value="no_need">Chưa có nhu cầu</option>
+            </optgroup>
+          </select>
         </div>
 
         <div className="appointment-fields">
-          <label>
-            <span>
-              Ngày hẹn{' '}
-              {['consulting', 'scheduled', 'closed'].includes(outcome) && (
+          <label style={{ minWidth: 0 }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+              Ngày hẹn
+              {(Boolean(selectedCustomColumn) || ['consulting', 'callback', 'scheduled', 'closed'].includes(outcome)) && (
                 <b style={{ color: '#e11d48' }}>*</b>
               )}
-            </span>
-            <span>
-              <CalendarDays size={15} />
+            </div>
+            <span style={{ minWidth: 0, overflow: 'hidden', gap: '4px', padding: '0 8px' }}>
+              <CalendarDays size={15} style={{ flexShrink: 0 }} />
               <input
                 type="date"
                 value={nextCareDate}
@@ -528,14 +618,14 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
                   setSelectedSlotId(undefined)
                 }}
                 min={dayjs().format('YYYY-MM-DD')}
+                style={{ minWidth: 0, width: '100%', padding: '0 2px', background: 'transparent' }}
               />
-              <ChevronDown size={14} />
             </span>
           </label>
-          <label>
-            <span>Giờ hẹn</span>
-            <span>
-              <Clock3 size={15} />
+          <label style={{ minWidth: 0 }}>
+            <div>Giờ hẹn</div>
+            <span style={{ minWidth: 0, overflow: 'hidden', gap: '4px', padding: '0 8px' }}>
+              <Clock3 size={15} style={{ flexShrink: 0 }} />
               <input
                 type="time"
                 value={nextCareTime}
@@ -548,8 +638,8 @@ export const LeadDetailAndCarePanel: React.FC<LeadDetailAndCarePanelProps> = ({
                     }
                   }
                 }}
+                style={{ minWidth: 0, width: '100%', padding: '0 2px', background: 'transparent' }}
               />
-              <ChevronDown size={14} />
             </span>
           </label>
         </div>

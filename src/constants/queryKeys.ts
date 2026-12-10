@@ -89,6 +89,12 @@ export const queryKeys = {
     all: ['customBranchConfig'] as const,
     config: () => [...queryKeys.customBranchConfig.all, 'config'] as const,
   },
+
+  // 11. Cấu hình cột Kanban Khách tiềm năng & phân loại khách (Cloudflare R2)
+  kanbanConfig: {
+    all: ['kanbanConfig'] as const,
+    config: () => [...queryKeys.kanbanConfig.all, 'config'] as const,
+  },
 } as const
 
 export default queryKeys

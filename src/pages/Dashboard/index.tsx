@@ -564,10 +564,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ period: _period }) => {
 
     list.push(
       {
-        label: 'Tổng cuộc gọi',
-        value: `${totalCalls} cuộc`,
-        change: `${connectedCalls} kết nối (${answerRateStr})`,
-        icon: Phone,
+        label: 'Tổng cuộc gọi nghe máy',
+        value: `${connectedCalls} cuộc`,
+        change: `Trong tổng ${totalCalls} lượt gọi (${answerRateStr})`,
+        icon: PhoneCall,
         tone: 'teal',
       },
       {
@@ -1040,8 +1040,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ period: _period }) => {
                   'Khoảng thời gian',
                   'Thời gian làm việc',
                   'Đàm thoại',
-                  'Tổng cuộc gọi',
-                  'Kết nối',
+                  'Tổng cuộc gọi nghe máy',
+                  'Tổng lượt gọi',
                   'Khách hàng tiềm năng',
                   'Đơn phát sinh',
                   'Đã đi',
@@ -1056,8 +1056,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ period: _period }) => {
                 <td style={{ fontWeight: 600 }}>{dateRange.label}</td>
                 <td style={{ color: '#2575df', fontWeight: 600 }}>{formatWorkingTime(totalWorkingMinutes)}</td>
                 <td>{talkTimeMins} phút</td>
-                <td><b>{totalCalls}</b></td>
                 <td><b>{connectedCalls}</b> ({totalCalls > 0 ? ((connectedCalls / totalCalls) * 100).toFixed(1) : 0}%)</td>
+                <td><b>{totalCalls}</b></td>
                 <td style={{ fontWeight: 600 }}>{leadsCount}</td>
                 <td><span className="closed">{donPhatSinh}</span></td>
                 <td style={{ color: '#0bad79', fontWeight: 700 }}>{confirmedOrders}</td>

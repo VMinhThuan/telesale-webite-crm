@@ -24,6 +24,7 @@ export interface TelesaleDraftResult {
   branchId?: number
   branchSourceErp?: ErpSource
   branchKey?: string
+  customKanbanColumnId?: string
 }
 
 export const createDefaultDraftResult = (defaultOrderDate = ''): TelesaleDraftResult => ({
@@ -48,6 +49,7 @@ export const createDefaultDraftResult = (defaultOrderDate = ''): TelesaleDraftRe
   branchId: undefined,
   branchSourceErp: undefined,
   branchKey: undefined,
+  customKanbanColumnId: undefined,
 })
 
 export interface TelesaleCallTab {

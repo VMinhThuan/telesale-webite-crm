@@ -20,6 +20,12 @@ import clsx from 'clsx'
 import dayjs from '../../../lib/dayjs'
 import { useEnums } from '../../../hooks/useEnums'
 import { useSaveCallResultMutation } from '../../../hooks/useTelesale'
+import {
+  useAssignKanbanCustomerMutation,
+  useKanbanConfig,
+  useRemoveKanbanAssignmentMutation,
+} from '../../../hooks/useKanbanConfig'
+import { useAuthStore } from '../../../store/useAuthStore'
 import { useTelesaleCallStore } from '../../../store/useTelesaleCallStore'
 import {
   CallResultOutcome,
@@ -103,6 +109,11 @@ export const TelesaleCustomerPanel: React.FC<TelesaleCustomerPanelProps> = ({
   } = useEnums()
 
   const saveCallResultMutation = useSaveCallResultMutation()
+  const { customColumns: customKanbanColumns } = useKanbanConfig()
+  const assignKanbanMutation = useAssignKanbanCustomerMutation()
+  const removeKanbanAssignmentMutation = useRemoveKanbanAssignmentMutation()
+  const authUser = useAuthStore((s) => s.user)
+  const activeErp = useAuthStore((s) => s.activeErp)
   const saveCallResultMutationRef = useRef(saveCallResultMutation)
   saveCallResultMutationRef.current = saveCallResultMutation
 
@@ -115,6 +126,7 @@ export const TelesaleCustomerPanel: React.FC<TelesaleCustomerPanelProps> = ({
 
   // Form states cho kết quả cuộc gọi
   const [selectedOutcome, setSelectedOutcome] = useState<CallResultOutcome>('potential')
+  const [selectedCustomColumnId, setSelectedCustomColumnId] = useState<string | undefined>(undefined)
   const [callbackDate, setCallbackDate] = useState('')
   const [callbackTime, setCallbackTime] = useState('14:30')
   const [note, setNote] = useState('')
@@ -168,6 +180,7 @@ export const TelesaleCustomerPanel: React.FC<TelesaleCustomerPanelProps> = ({
     const draft = useTelesaleCallStore.getState().getTabDraft(activeTabId)
 
     setSelectedOutcome(draft.outcome)
+    setSelectedCustomColumnId(draft.customKanbanColumnId)
     setCallbackDate(draft.callbackDate)
     setCallbackTime(draft.callbackTime)
     setNote(draft.note)
@@ -345,6 +358,7 @@ export const TelesaleCustomerPanel: React.FC<TelesaleCustomerPanelProps> = ({
 
     updateTabDraft(activeTabId, {
       outcome: selectedOutcome,
+      customKanbanColumnId: selectedCustomColumnId,
       callbackDate,
       callbackTime,
       note,
@@ -367,6 +381,7 @@ export const TelesaleCustomerPanel: React.FC<TelesaleCustomerPanelProps> = ({
   }, [
     activeTabId,
     selectedOutcome,
+    selectedCustomColumnId,
     callbackDate,
     callbackTime,
     note,
@@ -585,15 +600,49 @@ export const TelesaleCustomerPanel: React.FC<TelesaleCustomerPanelProps> = ({
     isSubmittingResultRef.current = true
 
     try {
+      const targetErp = currentCustomer.source_erp || source_erp || activeErp
       await saveCallResultMutation.mutateAsync({
         customerId: currentCustomer.customer_id,
         payload,
         idempotencyKey: currentOrderKeyRef.current,
-        source_erp: currentCustomer.source_erp || source_erp,
+        source_erp: targetErp,
       })
+
+      // Nếu nhân viên chọn 1 cột Kanban tùy chỉnh do Admin tạo: lưu ánh xạ lên R2 (ERP vẫn nhận result = 'potential')
+      const matchedCustomCol = selectedCustomColumnId
+        ? customKanbanColumns.find((c) => c.id === selectedCustomColumnId)
+        : undefined
+
+      if (matchedCustomCol) {
+        try {
+          const primaryPhone =
+            currentCustomer.members?.[0]?.phone_masked || ''
+          await assignKanbanMutation.mutateAsync({
+            customer_id: currentCustomer.customer_id,
+            column_id: matchedCustomCol.id,
+            source_erp: targetErp,
+            customer_code: currentCustomer.customer_code,
+            customer_name: currentCustomer.customer_name,
+            phone_masked: primaryPhone,
+            district: currentCustomer.masked_address,
+            next_care_at: payload.callback_at,
+            last_contact_at: new Date().toISOString(),
+            note: note.trim() || undefined,
+            assigned_by: authUser?.name || authUser?.username,
+          })
+        } catch (r2Err) {
+          console.warn('Không thể đồng bộ cột Kanban lên R2:', r2Err)
+        }
+      } else {
+        removeKanbanAssignmentMutation.mutate({
+          customerId: currentCustomer.customer_id,
+          sourceErp: targetErp,
+        })
+      }
 
       // Làm mới key sau khi lưu thành công
       currentOrderKeyRef.current = generateIdempotencyKey()
+      setSelectedCustomColumnId(undefined)
 
       // Gọi callback để thông báo hoàn thành (kèm cờ autoDial theo Master Switch)
       onSaveResultSuccess({ autoDial: isAutoDialEnabled })
@@ -812,18 +861,82 @@ export const TelesaleCustomerPanel: React.FC<TelesaleCustomerPanelProps> = ({
 
         {/* Các nút lựa chọn kết quả */}
         <div className="result-grid">
-          {resultOptions.map(({ key, label, icon: Icon, tone }) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setSelectedOutcome(key)}
-              className={clsx(tone, { chosen: selectedOutcome === key })}
-            >
-              <Icon size={18} />
-              {label}
-            </button>
-          ))}
+          {resultOptions.map(({ key, label, icon: Icon, tone }) => {
+            const isChosen =
+              selectedOutcome === key &&
+              !(key === 'potential' && Boolean(selectedCustomColumnId))
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setSelectedOutcome(key)
+                  setSelectedCustomColumnId(undefined)
+                }}
+                className={clsx(tone, { chosen: isChosen })}
+              >
+                <Icon size={18} />
+                {label}
+              </button>
+            )
+          })}
+
+          {/* Các cột Kanban tùy chỉnh do Admin tạo thêm (gửi result='potential' về ERP & gán đúng cột Kanban) */}
+          {customKanbanColumns.map((col) => {
+            const isChosen = selectedOutcome === 'potential' && selectedCustomColumnId === col.id
+            return (
+              <button
+                key={col.id}
+                type="button"
+                onClick={() => {
+                  setSelectedOutcome('potential')
+                  setSelectedCustomColumnId(col.id)
+                }}
+                className={clsx('blue', { chosen: isChosen })}
+                style={{
+                  borderColor: isChosen ? col.color : undefined,
+                  boxShadow: isChosen ? `0 0 0 1px ${col.color}` : undefined,
+                }}
+                title={`Lưu kết quả Tiềm năng (potential) và phân loại vào cột Kanban "${col.title}"`}
+              >
+                <span
+                  style={{
+                    width: '9px',
+                    height: '9px',
+                    borderRadius: '50%',
+                    background: col.color,
+                    flexShrink: 0,
+                  }}
+                />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {col.title}
+                </span>
+              </button>
+            )
+          })}
         </div>
+
+        {/* Ghi chú rõ khi chọn phân loại vào cột Kanban tùy chỉnh */}
+        {selectedCustomColumnId && (
+          <div
+            style={{
+              margin: '0 16px 10px',
+              padding: '7px 10px',
+              borderRadius: '6px',
+              background: '#eff6ff',
+              border: '1px solid #bfdbfe',
+              color: '#1e40af',
+              fontSize: '11px',
+              fontWeight: 500,
+            }}
+          >
+            📌 Khách sẽ được ghi nhận <b>Tiềm năng</b> trên ERP và đưa vào cột{' '}
+            <b>
+              {customKanbanColumns.find((c) => c.id === selectedCustomColumnId)?.title || 'Kanban'}
+            </b>
+            .
+          </div>
+        )}
 
         {/* Nếu là hẹn gọi lại (Gọi chốt) hoặc tiềm năng */}
         {(selectedOutcome === 'callback' || selectedOutcome === 'potential') && (
