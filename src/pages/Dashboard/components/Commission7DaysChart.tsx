@@ -6,13 +6,17 @@ import {
   TrendingUp,
 } from 'lucide-react'
 import { formatVND } from '../../../utils/formatters'
+import { DashboardScope } from '../../../utils/dashboardScope'
 import {
   DailyCommissionItem,
   useLast7DaysDailyResults,
 } from '../../../hooks/useTelesale'
 
-export const Commission7DaysChart: React.FC = () => {
-  const { data: chartData = [], isLoading, isFetching, refetch } = useLast7DaysDailyResults()
+export const Commission7DaysChart: React.FC<{ scope?: DashboardScope; subjectLabel?: string }> = ({
+  scope,
+  subjectLabel,
+}) => {
+  const { data: chartData = [], isLoading, isFetching, refetch } = useLast7DaysDailyResults(scope)
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
 
   // Tính tổng hoa hồng và đơn phát sinh 7 ngày qua
@@ -51,7 +55,7 @@ export const Commission7DaysChart: React.FC = () => {
             <Coins size={12} /> BIỂU ĐỒ HOA HỒNG THEO NGÀY
           </p>
           <h2 style={{ fontSize: '17px', color: '#1d3561', margin: 0, fontWeight: 700 }}>
-            Hoa hồng 7 ngày gần nhất
+            Hoa hồng 7 ngày gần nhất{subjectLabel ? ` · ${subjectLabel}` : ''}
           </h2>
         </div>
 

@@ -55,17 +55,24 @@ export interface UserProfile {
   }
 }
 
+export type FaceVerificationMethod = 'face' | 'manual'
+
 interface AuthState {
   activeErp: ErpSource
   token: string | null
   user: UserProfile | null
   isAuthenticated: boolean
+  /** Thời điểm quét khuôn mặt thành công trong phiên đăng nhập hiện tại (null = chưa quét) */
+  faceVerifiedAt: string | null
+  /** Hình thức xác thực: quét khuôn mặt hoặc chấm công thủ công khi camera hỏng */
+  faceVerificationMethod: FaceVerificationMethod | null
 
   // Actions
   setActiveErp: (erp: ErpSource) => void
   login: (token: string, user: UserProfile, erp?: ErpSource) => void
   logout: () => void
   updateUser: (partial: Partial<UserProfile>) => void
+  markFaceVerified: (method?: FaceVerificationMethod) => void
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -76,6 +83,8 @@ export const useAuthStore = create<AuthState>()(
         token: getStoredToken(),
         user: getStoredUser(),
         isAuthenticated: Boolean(getStoredToken()),
+        faceVerifiedAt: null,
+        faceVerificationMethod: null,
 
         setActiveErp: (erp) => {
           saveActiveErp(erp)
@@ -86,7 +95,11 @@ export const useAuthStore = create<AuthState>()(
           const targetErp: ErpSource = erp || getActiveErp()
           if (!token) {
             clearStoredAuth()
-            set({ token: null, user: null, isAuthenticated: false }, false, 'auth/login-failed')
+            set(
+              { token: null, user: null, isAuthenticated: false, faceVerifiedAt: null, faceVerificationMethod: null },
+              false,
+              'auth/login-failed',
+            )
             return
           }
           saveActiveErp(targetErp)
@@ -98,6 +111,9 @@ export const useAuthStore = create<AuthState>()(
               token,
               user,
               isAuthenticated: true,
+              // Mỗi lần đăng nhập mới bắt buộc quét khuôn mặt lại
+              faceVerifiedAt: null,
+              faceVerificationMethod: null,
             },
             false,
             'auth/login-success',
@@ -125,7 +141,11 @@ export const useAuthStore = create<AuthState>()(
 
           // 3. Xóa token và auth storage (giữ nguyên hệ thống đang chọn ở màn Login)
           clearStoredAuth()
-          set({ token: null, user: null, isAuthenticated: false }, false, 'auth/logout')
+          set(
+            { token: null, user: null, isAuthenticated: false, faceVerifiedAt: null, faceVerificationMethod: null },
+            false,
+            'auth/logout',
+          )
         },
 
         updateUser: (partial) =>
@@ -138,6 +158,13 @@ export const useAuthStore = create<AuthState>()(
             false,
             'auth/updateUser',
           ),
+
+        markFaceVerified: (method = 'face') =>
+          set(
+            { faceVerifiedAt: new Date().toISOString(), faceVerificationMethod: method },
+            false,
+            'auth/faceVerified',
+          ),
       }),
       {
         name: 'salesflow_auth_storage',
@@ -149,6 +176,8 @@ export const useAuthStore = create<AuthState>()(
               token: state.token,
               user: null,
               isAuthenticated: state.isAuthenticated,
+              faceVerifiedAt: state.faceVerifiedAt,
+              faceVerificationMethod: state.faceVerificationMethod,
             }
           }
           const safeUser = { ...state.user }
@@ -161,6 +190,8 @@ export const useAuthStore = create<AuthState>()(
             token: state.token,
             user: safeUser,
             isAuthenticated: state.isAuthenticated,
+            faceVerifiedAt: state.faceVerifiedAt,
+            faceVerificationMethod: state.faceVerificationMethod,
           }
         },
       },
@@ -174,5 +205,6 @@ export const useAuthUser = () => useAuthStore((s) => s.user)
 export const useIsAuthenticated = () => useAuthStore((s) => s.isAuthenticated)
 export const useAuthToken = () => useAuthStore((s) => s.token)
 export const useActiveErp = () => useAuthStore((s) => s.activeErp)
+export const useIsFaceVerified = () => useAuthStore((s) => Boolean(s.faceVerifiedAt))
 
 export default useAuthStore

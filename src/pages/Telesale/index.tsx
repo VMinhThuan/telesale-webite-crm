@@ -19,10 +19,15 @@ import {
 } from '../../hooks/useTelesale'
 import { useMakeCall } from '../../hooks/useMakeCall'
 import { useAuthStore } from '../../store/useAuthStore'
+import { resolveActiveBranchKey, withPinnedBranch } from '../../utils/pinnedBranch'
 import { determinePhanQuyen } from '../../services/auth.service'
 import { useCallStore } from '../../store/useCallStore'
 import { useTelesaleCallStore } from '../../store/useTelesaleCallStore'
-import { useCustomBranchConfig, useSaveBranchAddressMutation } from '../../hooks/useCustomBranchConfig'
+import {
+  useCustomBranchConfig,
+  useSaveBranchAddressMutation,
+  useSavePinnedBranchMutation,
+} from '../../hooks/useCustomBranchConfig'
 import sipService from '../../services/sipService'
 import { tabLeaderService } from '../../services/tabLeaderService'
 import { notify } from '../../utils/notify'
@@ -167,6 +172,15 @@ export const Telesale: React.FC = () => {
       }
     })
 
+    // Chi nhánh admin đã ghim luôn có trong danh sách của mọi người dùng (kể cả khi không thuộc chiến dịch của họ)
+    withPinnedBranch(
+      Array.from(map.values()),
+      customBranchConfigFile?.pinnedBranchInfo?.[activeErp],
+      activeErp,
+    ).forEach((b) => {
+      if (!map.has(b.key)) map.set(b.key, b as { key: string; id: number; name: string; source_erp: ErpSource })
+    })
+
     if (map.size === 0) {
       map.set(`${activeErp}_3`, {
         key: `${activeErp}_3`,
@@ -176,7 +190,7 @@ export const Telesale: React.FC = () => {
       })
     }
     return Array.from(map.values())
-  }, [campaignsList, activeErp])
+  }, [campaignsList, activeErp, customBranchConfigFile?.pinnedBranchInfo])
 
   // Chi nhánh chỉ thuộc nguồn ERP của chiến dịch đang chọn (dùng cho bộ lọc thông thường nếu cần)
   const availableBranches = useMemo(() => {
@@ -218,11 +232,32 @@ export const Telesale: React.FC = () => {
 
   // 2. Lấy draft của Tab đang active để xác định chi nhánh đang xem cho Tab đó
   const activeTabDraft = useTelesaleCallStore((s) => s.drafts[activeTabId])
-  const activeBranchKey =
-    activeTabDraft?.branchKey ||
-    (activeTabDraft?.branchId
-      ? `${activeTabDraft.branchSourceErp || campaignSourceErp}_${activeTabDraft.branchId}`
-      : campaignBranchKey)
+  // Chi nhánh do ADMIN ghim (cấu hình chung trên R2): mọi người tự thấy đầu tiên khi vào Telesale
+  // (nếu chưa chủ động chọn chi nhánh khác cho tab). Chỉ admin được ghim / bỏ ghim.
+  const pinnedBranchKey = customBranchConfigFile?.pinnedBranches?.[activeErp]
+  const savePinnedBranchMutation = useSavePinnedBranchMutation()
+  const handleTogglePin = React.useCallback(
+    (key: string) => {
+      if (!isAdmin) return
+      const unpin = pinnedBranchKey === key
+      const branch = allAvailableBranches.find((b) => b.key === key)
+      savePinnedBranchMutation.mutate({
+        erp: activeErp,
+        branchKey: unpin ? null : key,
+        info: !unpin && branch ? { key: branch.key, id: branch.id, name: branch.name, source_erp: branch.source_erp } : undefined,
+      })
+    },
+    [isAdmin, activeErp, pinnedBranchKey, savePinnedBranchMutation, allAvailableBranches],
+  )
+  const activeBranchKey = resolveActiveBranchKey({
+    draftBranchKey: activeTabDraft?.branchKey,
+    draftBranchId: activeTabDraft?.branchId,
+    draftBranchSourceErp: activeTabDraft?.branchSourceErp,
+    campaignSourceErp,
+    campaignBranchKey,
+    pinnedBranchKey,
+    availableKeys: allAvailableBranches.map((b) => b.key),
+  })
 
   // 3. Chi nhánh đang chọn (Ưu tiên draft của tab -> Fallback sang chi nhánh gốc chiến dịch)
   const currentBranch =
@@ -1107,6 +1142,8 @@ export const Telesale: React.FC = () => {
           branchAddress={branchAddress}
           isAdmin={isAdmin}
           onBranchChange={handleBranchChange}
+          pinnedBranchKey={pinnedBranchKey}
+          onTogglePin={isAdmin ? handleTogglePin : undefined}
           onResetToCampaignBranch={handleResetToCampaignBranch}
           onUpdateAddress={handleUpdateAddress}
           orderDate={orderDate}

@@ -1,7 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import customerService, { CustomerQueryParams, SaveCareLogPayload } from '../services/customer.service'
+import { CustomerScope, customerScopeKey, mergeCustomerPages } from '../utils/customerScope'
 import {
   AddCustomerMemberPayload,
+  CustomerDto,
   ErpSource,
   UpdateCustomerMemberPayload,
   UpdateCustomerPayload,
@@ -18,6 +20,38 @@ export const CUSTOMER_HISTORY_QUERY_KEY = queryKeys.customers.histories()
  * Hook truy vấn danh sách khách hàng kèm lọc và phân trang
  * Sử dụng placeholderData: keepPreviousData giúp trải nghiệm chuyển tab / lọc khách hàng mượt mà
  */
+/**
+ * Tải 1 trang khách theo phạm vi nhân sự. Phạm vi "members" gọi song song từng thành viên rồi gộp
+ * (chỉ hỗ trợ trang 1 với page_size tăng dần, đúng cách trang Khách tiềm năng đang dùng).
+ */
+export async function fetchScopedCustomers(params: CustomerQueryParams, scope: CustomerScope) {
+  if (scope.mode === 'all') return customerService.getCustomers(params)
+  if (scope.mode === 'user') return customerService.getCustomers({ ...params, user_id: scope.userId })
+
+  const results = await Promise.allSettled(
+    scope.userIds.map((userId) => customerService.getCustomers({ ...params, user_id: userId })),
+  )
+  const ok = results.filter((r): r is PromiseFulfilledResult<{ items: CustomerDto[]; total: number }> => r.status === 'fulfilled')
+  // Mọi thành viên đều lỗi (VD 403 hết) → báo lỗi; chỉ vài người lỗi → vẫn hiện số còn lại
+  if (ok.length === 0 && results.length > 0) {
+    throw (results[0] as PromiseRejectedResult).reason
+  }
+  return {
+    ...mergeCustomerPages(ok.map((r) => r.value), params.page_size || 10),
+    skippedMembers: results.length - ok.length,
+  }
+}
+
+export function useScopedCustomersList(params: CustomerQueryParams, scope: CustomerScope) {
+  return useQuery({
+    queryKey: [...queryKeys.customers.lists(), 'scoped', params, customerScopeKey(scope)],
+    queryFn: () => fetchScopedCustomers(params, scope),
+    placeholderData: keepPreviousData,
+    staleTime: 1000 * 60 * 2,
+    retry: (count, err: any) => (err?.response?.status === 403 ? false : count < 1),
+  })
+}
+
 export function useCustomersList(params?: CustomerQueryParams) {
   return useQuery({
     queryKey: queryKeys.customers.list(params),

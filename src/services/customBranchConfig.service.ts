@@ -6,6 +6,7 @@ import {
 import {
   CustomBranchConfigFile,
   defaultCustomBranchConfig,
+  PinnedBranchInfo,
 } from '../types/customBranchConfig'
 import { R2_CONFIG } from './trainingStorage.service'
 
@@ -62,6 +63,8 @@ class CustomBranchConfigService {
             updatedBy: data.updatedBy,
             branches: data.branches || [],
             branchAddresses: data.branchAddresses || {},
+            pinnedBranches: data.pinnedBranches || {},
+            pinnedBranchInfo: data.pinnedBranchInfo || {},
           }
           // Lưu dự phòng vào localStorage
           try {
@@ -125,6 +128,8 @@ class CustomBranchConfigService {
             updatedBy: data.updatedBy,
             branches: data.branches || [],
             branchAddresses: data.branchAddresses || {},
+            pinnedBranches: data.pinnedBranches || {},
+            pinnedBranchInfo: data.pinnedBranchInfo || {},
           }
           try {
             localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(config))
@@ -198,6 +203,29 @@ class CustomBranchConfigService {
       branchAddresses: nextAddresses,
     }
     return this.saveConfig(nextConfig, updatedBy)
+  }
+
+  /**
+   * Admin ghim (hoặc bỏ ghim khi branchKey = null) chi nhánh hiển thị đầu tiên trong Telesale cho 1 ERP.
+   * Đọc bản mới nhất trực tiếp từ R2 trước khi sửa để không ghi đè thay đổi khác.
+   */
+  async savePinnedBranch(
+    erp: string,
+    branchKey: string | null,
+    updatedBy?: string,
+    info?: PinnedBranchInfo,
+  ): Promise<CustomBranchConfigFile> {
+    const current = await this.getLatestConfigFromStorage()
+    const pinned = { ...(current.pinnedBranches || {}) }
+    const pinnedInfo = { ...(current.pinnedBranchInfo || {}) }
+    if (branchKey) {
+      pinned[erp] = branchKey
+      if (info) pinnedInfo[erp] = info
+    } else {
+      delete pinned[erp]
+      delete pinnedInfo[erp]
+    }
+    return this.saveConfig({ ...current, pinnedBranches: pinned, pinnedBranchInfo: pinnedInfo }, updatedBy)
   }
 }
 

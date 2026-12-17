@@ -6,6 +6,7 @@ export type PageType =
   | 'training'
   | 'reports'
   | 'chat'
+  | 'chat-v2'
   | 'settings'
   | 'users'
 

@@ -22,6 +22,8 @@ export interface CustomerQueryParams {
   to_date?: string
   search?: string
   branch_id?: number
+  /** Chỉ quản lý / admin: xem khách của 1 nhân sự (ERP trả 403 nếu ngoài phạm vi) */
+  user_id?: number
   page?: number
   page_size?: number
   source_erp?: ErpSource | 'all'
@@ -64,6 +66,7 @@ export const customerService = {
     if (params?.from_date) query.set('from_date', params.from_date)
     if (params?.to_date) query.set('to_date', params.to_date)
     if (params?.branch_id) query.set('branch_id', String(params.branch_id))
+    if (params?.user_id) query.set('user_id', String(params.user_id))
     query.set('page', String(customPage ?? params?.page ?? 1))
     query.set('page_size', String(customPageSize ?? params?.page_size ?? 10))
 
@@ -81,6 +84,8 @@ export const customerService = {
         total: typeof res.total === 'number' ? res.total : items.length,
       }
     } catch (err) {
+      // Khi lọc theo nhân sự phải báo lỗi (VD 403 ngoài phạm vi) thay vì hiện danh sách trống gây hiểu nhầm
+      if (params?.user_id) throw err
       console.warn(`[Multi-ERP] Lỗi tải khách hàng từ ${source_erp}:`, err)
       return { items: [], total: 0 }
     }

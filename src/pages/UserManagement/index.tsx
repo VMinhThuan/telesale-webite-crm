@@ -9,12 +9,14 @@ import {
   EyeOff,
   Filter,
   Loader2,
+  Pencil,
   RefreshCw,
   Save,
   Search,
   ShieldCheck,
   UserCheck,
   Users,
+  UsersRound,
 } from 'lucide-react'
 import dayjs from '../../lib/dayjs'
 import { useUserLists } from '../../hooks/useAuth'
@@ -30,16 +32,15 @@ import {
 import { useAuthStore } from '../../store/useAuthStore'
 import { determinePhanQuyen } from '../../services/auth.service'
 import { notify } from '../../utils/notify'
-
-// Bảng ánh xạ mã phân quyền sang tên chức danh nghiệp vụ
-const PHAN_QUYEN_LABEL_MAP: Record<string, string> = {
-  gd: 'Giám đốc',
-  tp: 'Trưởng phòng',
-  tl: 'Trưởng nhóm',
-  tt: 'Tổ trưởng',
-  nv: 'Nhân viên',
-  admin: 'Quản trị viên',
-}
+import { useUserGroups } from '../../hooks/useUserGroups'
+import {
+  LEADER_CODE,
+  MEMBER_CODE,
+  NormalizedErpUser,
+  normalizeErpUsers,
+} from '../../utils/normalizeErpUser'
+import { GroupManagementPanel } from './components/GroupManagementPanel'
+import { UserEditModal } from './components/UserEditModal'
 
 export const UserManagement: React.FC = () => {
   const currentUser = useAuthStore((s) => s.user)
@@ -83,68 +84,40 @@ export const UserManagement: React.FC = () => {
   }, [remoteConfig])
 
   // Chuẩn hóa danh sách nhân sự từ ERP
-  const normalizedUsers = useMemo(() => {
-    if (!Array.isArray(rawUserLists)) return []
-    return rawUserLists.map((u: any) => {
-      // 1. Họ và tên: ERP trả về first_name và last_name
-      const fullName = (
-        [u.last_name, u.first_name].filter(Boolean).join(' ').trim() ||
-        u.first_name ||
-        u.full_name ||
-        u.name ||
-        (u.surname ? `NV ${u.surname}` : `Nhân viên #${u.id}`)
-      ).trim()
+  const normalizedUsers = useMemo(() => normalizeErpUsers(rawUserLists), [rawUserLists])
 
-      // 2. Chức vụ & Cấp bậc: Chuẩn hóa các mã phân quyền gd, tp, tl, tt, nv
-      let pqCode = String(u.phan_quyen || '').toLowerCase().trim()
-      if (pqCode === 'nhan_vien' || pqCode === 'nhanvien') pqCode = 'nv'
-      if (pqCode === 'giam_doc' || pqCode === 'giamdoc') pqCode = 'gd'
-      if (pqCode === 'truong_phong' || pqCode === 'truongphong') pqCode = 'tp'
-      if (pqCode === 'truong_nhom' || pqCode === 'truongnhom') pqCode = 'tl'
-      if (pqCode === 'to_truong' || pqCode === 'totruong') pqCode = 'tt'
+  // 3. Nhóm CTV (trưởng nhóm & thành viên) của ERP đang đăng nhập
+  const { groups, isLoading: isLoadingGroups, refetch: refetchGroups } = useUserGroups()
+  const [activeTab, setActiveTab] = useState<'users' | 'groups'>('users')
+  const [editingUser, setEditingUser] = useState<NormalizedErpUser | null>(null)
 
-      const chucVu =
-        (pqCode && PHAN_QUYEN_LABEL_MAP[pqCode] ? PHAN_QUYEN_LABEL_MAP[pqCode] : '') ||
-        u.chuc_vu ||
-        u.role_name ||
-        u.role ||
-        'Nhân viên'
+  // Danh sách chọn trưởng nhóm: toàn bộ nhân sự (kể cả phân quyền Nhân viên),
+  // người có phân quyền Trưởng nhóm được xếp lên đầu
+  const leaderCandidates = useMemo(
+    () =>
+      [...normalizedUsers].sort(
+        (a, b) =>
+          Number(b.phanQuyenCode === LEADER_CODE) - Number(a.phanQuyenCode === LEADER_CODE),
+      ),
+    [normalizedUsers],
+  )
+  const memberCandidates = useMemo(
+    () => normalizedUsers.filter((u) => u.phanQuyenCode === MEMBER_CODE),
+    [normalizedUsers],
+  )
 
-      // 3. Phòng ban: TUYỆT ĐỐI KHÔNG TỰ Ý GÁN GHÉP - Chỉ lấy khi BE trả về tên phòng ban cụ thể
-      const department = (u.department_name || u.department || '').trim()
-
-      // 4. Số điện thoại & Tài khoản đăng nhập (Không hiển thị máy nhánh)
-      let phone = u.contact_number || u.phone || u.contactNumber || u.telephone || ''
-      if (!phone && u.email && /^0\d{9}@/.test(u.email)) {
-        phone = u.email.split('@')[0]
-      }
-      const username = String(phone || u.username || u.id || '')
-      const accountDisplay =
-        phone ||
-        u.username ||
-        (u.email && !u.email.includes('placeholder') ? u.email : '') ||
-        `#${u.id}`
-
-      const surname = u.surname || ''
-      const avatar = u.avatar || u.avatar_url || null
-
-      return {
-        id: u.id,
-        username,
-        accountDisplay,
-        name: fullName,
-        chucVu,
-        phanQuyenCode: pqCode || 'nv',
-        department,
-        surname,
-        avatar,
-        phone,
-        email: u.email,
-        operatingCode: u.operating_code,
-        raw: u,
-      }
+  // Tên các nhóm của từng người dùng (vai trò trưởng nhóm hoặc thành viên)
+  const userGroupLabels = useMemo(() => {
+    const map = new Map<string, Array<{ name: string; isLeader: boolean }>>()
+    const push = (id: string, item: { name: string; isLeader: boolean }) => {
+      map.set(id, [...(map.get(id) || []), item])
+    }
+    groups.forEach((g) => {
+      g.leaderIds.forEach((id) => push(id, { name: g.name, isLeader: true }))
+      g.memberIds.forEach((id) => push(id, { name: g.name, isLeader: false }))
     })
-  }, [rawUserLists])
+    return map
+  }, [groups])
 
   // Thống kê số lượng nhân sự theo từng chức vụ
   const roleCounts = useMemo(() => {
@@ -357,6 +330,7 @@ export const UserManagement: React.FC = () => {
             onClick={() => {
               refetchUsers()
               refetchConfig()
+              refetchGroups()
             }}
             disabled={isLoading}
             style={{
@@ -576,6 +550,40 @@ export const UserManagement: React.FC = () => {
         </div>
       </div>
 
+      {/* Chuyển mục: Danh sách nhân viên | Quản lý nhóm */}
+      <div className="ug-tabs" role="tablist" aria-label="Mục quản lý">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'users'}
+          className={activeTab === 'users' ? 'is-active' : ''}
+          onClick={() => setActiveTab('users')}
+        >
+          <Users size={15} /> Danh sách nhân viên
+          <span>{normalizedUsers.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'groups'}
+          className={activeTab === 'groups' ? 'is-active' : ''}
+          onClick={() => setActiveTab('groups')}
+        >
+          <UsersRound size={15} /> Quản lý nhóm
+          <span>{groups.length}</span>
+        </button>
+      </div>
+
+      {activeTab === 'groups' ? (
+        <GroupManagementPanel
+          groups={groups}
+          isLoading={isLoadingGroups || isLoadingUsers}
+          users={normalizedUsers}
+          leaderCandidates={leaderCandidates}
+          memberCandidates={memberCandidates}
+        />
+      ) : (
+      <>
       {/* Thanh công cụ Tìm kiếm & Bộ lọc chức vụ, vai trò */}
       <div
         style={{
@@ -702,14 +710,16 @@ export const UserManagement: React.FC = () => {
             </p>
           </div>
         ) : (
-          <table style={{ width: '100%', minWidth: '920px', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+          <table style={{ width: '100%', minWidth: '1120px', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
             <thead>
               <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontSize: '12px' }}>
                 <th style={{ padding: '12px 16px', fontWeight: 600 }}>NHÂN VIÊN</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600 }}>TÀI KHOẢN (SĐT)</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600 }}>CHỨC VỤ</th>
+                <th style={{ padding: '12px 16px', fontWeight: 600 }}>NHÓM</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600 }}>HIỂN THỊ HOA HỒNG</th>
                 <th style={{ padding: '12px 16px', fontWeight: 600, textAlign: 'right' }}>VAI TRÒ SALE</th>
+                <th style={{ padding: '12px 16px', fontWeight: 600, textAlign: 'right' }}>THAO TÁC</th>
               </tr>
             </thead>
             <tbody>
@@ -815,6 +825,26 @@ export const UserManagement: React.FC = () => {
                       ) : null}
                     </td>
 
+                    {/* Cột Nhóm CTV */}
+                    <td style={{ padding: '14px 16px' }}>
+                      <div className="ug-chips">
+                        {(userGroupLabels.get(user.id) || []).length === 0 ? (
+                          <span className="ug-muted">—</span>
+                        ) : (
+                          (userGroupLabels.get(user.id) || []).map((g) => (
+                            <span
+                              key={`${g.name}-${g.isLeader}`}
+                              className={`ug-chip ${g.isLeader ? 'is-leader' : ''}`}
+                              title={g.isLeader ? 'Trưởng nhóm' : 'Thành viên'}
+                            >
+                              {g.isLeader ? '👑 ' : ''}
+                              {g.name}
+                            </span>
+                          ))
+                        )}
+                      </div>
+                    </td>
+
                     {/* Cột 4: Trạng thái hiển thị hoa hồng */}
                     <td style={{ padding: '14px 16px' }}>
                       {isCTV ? (
@@ -913,6 +943,18 @@ export const UserManagement: React.FC = () => {
                         </button>
                       </div>
                     </td>
+
+                    {/* Cột Thao tác: Chỉnh sửa người dùng (gán nhóm) */}
+                    <td style={{ padding: '14px 16px', textAlign: 'right' }}>
+                      <button
+                        type="button"
+                        className="ug-btn ug-btn-outline"
+                        onClick={() => setEditingUser(user)}
+                        aria-label={`Chỉnh sửa ${user.name}`}
+                      >
+                        <Pencil size={14} /> Chỉnh sửa
+                      </button>
+                    </td>
                   </tr>
                 )
               })}
@@ -920,6 +962,17 @@ export const UserManagement: React.FC = () => {
           </table>
         )}
       </div>
+      </>
+      )}
+
+      {editingUser && (
+        <UserEditModal
+          key={editingUser.id}
+          user={editingUser}
+          groups={groups}
+          onClose={() => setEditingUser(null)}
+        />
+      )}
     </div>
   )
 }

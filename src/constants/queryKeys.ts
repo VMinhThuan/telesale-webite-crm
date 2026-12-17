@@ -45,7 +45,10 @@ export const queryKeys = {
       [...queryKeys.telesale.all, 'dailyResults', date, source] as const,
     dailyResultsList: (params?: any, source?: string) =>
       [...queryKeys.telesale.all, 'dailyResultsList', params, source] as const,
-    last7DaysCommission: () => [...queryKeys.telesale.all, 'last7DaysCommission'] as const,
+    last7DaysCommission: (scope?: string) =>
+      [...queryKeys.telesale.all, 'last7DaysCommission', scope ?? 'self'] as const,
+    scopedDaily: (from?: string, to?: string, scope?: string) =>
+      [...queryKeys.telesale.all, 'dailyResults', 'scoped', from, to, scope] as const,
   },
 
   // 6. Báo cáo & Chấm công
@@ -82,6 +85,12 @@ export const queryKeys = {
   userRoleConfig: {
     all: ['userRoleConfig'] as const,
     config: () => [...queryKeys.userRoleConfig.all, 'config'] as const,
+  },
+
+  // 9b. Nhóm CTV: trưởng nhóm & thành viên (Cloudflare R2)
+  userGroupConfig: {
+    all: ['userGroupConfig'] as const,
+    config: () => [...queryKeys.userGroupConfig.all, 'config'] as const,
   },
 
   // 10. Cấu hình chi nhánh bổ sung ngoài chiến dịch (Cloudflare R2)

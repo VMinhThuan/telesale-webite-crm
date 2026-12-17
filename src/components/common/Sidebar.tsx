@@ -4,7 +4,7 @@ import {
   BarChart3,
   BookOpen,
   LayoutDashboard,
-  MessageCircle,
+  MessagesSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Phone,
@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { PageType } from '../../types'
 import { useAuthStore } from '../../store/useAuthStore'
-import { useChatThreads } from '../../hooks/useChat'
+import { useChatV2Badge } from '../../services/chatV2Runtime'
 import { SidebarBanner } from './SidebarBanner'
 import { determinePhanQuyen } from '../../services/auth.service'
 import { ERP_INSTANCES } from '../../services/apiClient'
@@ -69,11 +69,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const activePage = getCurrentPage()
 
-  // Theo dõi số tin nhắn chưa đọc thực tế từ API chats khi đã đăng nhập
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const user = useAuthStore((s) => s.user)
   const activeErp = useAuthStore((s) => s.activeErp)
-  const { data: threadsData } = useChatThreads(1, 20, Boolean(isAuthenticated))
+  // Chat nội bộ (lưu trên R2): tin chưa đọc + lời mời kết bạn đang chờ → nút đỏ
+  const chatV2Badge = useChatV2Badge()
 
   // Phân quyền: Chỉ admin và trưởng nhóm mới được xem màn hình Báo cáo; chỉ Admin mới được xem Quản lý nhân viên
   const pq = determinePhanQuyen(user)
@@ -91,14 +90,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       return true
     })
   }, [canViewReports, isAdmin])
-
-  const unreadCount = useMemo(() => {
-    if (!isAuthenticated || !threadsData?.threads) return 0
-    return threadsData.threads.reduce(
-      (sum: number, t: any) => sum + (Number(t.unread_count) || 0),
-      0,
-    )
-  }, [isAuthenticated, threadsData])
 
   const handleNavClick = (targetPage: PageType, path: string) => {
     if (setPage) setPage(targetPage)
@@ -172,19 +163,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       <div className="sidebar-bottom">
         <button
-          title="Trò chuyện"
+          title="Chat nội bộ"
           type="button"
-          onClick={() => handleNavClick('chat', '/chat')}
-          className={`nav-item ${activePage === 'chat' ? 'active' : ''}`}
+          onClick={() => handleNavClick('chat-v2', '/chat-v2')}
+          className={`nav-item ${activePage === 'chat-v2' ? 'active' : ''}`}
         >
-          <MessageCircle size={19} />
-          <span>Trò chuyện</span>
-          {unreadCount > 0 && (
+          <MessagesSquare size={19} />
+          <span>Chat nội bộ</span>
+          {chatV2Badge.total > 0 && (
             <span
               className="unread-badge"
-              title={`${unreadCount} tin nhắn chưa đọc`}
+              data-testid="chat-v2-badge"
+              title={`${chatV2Badge.unread} tin nhắn chưa đọc${
+                chatV2Badge.requests > 0 ? `, ${chatV2Badge.requests} lời mời kết bạn` : ''
+              }`}
             >
-              {unreadCount > 99 ? '99+' : unreadCount}
+              {chatV2Badge.total > 99 ? '99+' : chatV2Badge.total}
             </span>
           )}
         </button>

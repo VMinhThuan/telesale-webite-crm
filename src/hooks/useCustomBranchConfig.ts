@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { queryKeys } from '../constants/queryKeys'
 import customBranchConfigService from '../services/customBranchConfig.service'
-import { CustomBranchConfigFile } from '../types/customBranchConfig'
+import { CustomBranchConfigFile, PinnedBranchInfo } from '../types/customBranchConfig'
 import { useAuthStore } from '../store/useAuthStore'
 import { notify } from '../utils/notify'
 
@@ -40,6 +40,45 @@ export function useSaveCustomBranchConfigMutation() {
       notify(err.message || 'Không thể lưu cấu hình chi nhánh. Vui lòng thử lại.', {
         type: 'warning',
       })
+    },
+  })
+}
+
+/**
+ * Mutation: admin ghim / bỏ ghim chi nhánh hiển thị đầu tiên trong Telesale (áp dụng cho mọi người dùng của ERP đó)
+ */
+export function useSavePinnedBranchMutation() {
+  const queryClient = useQueryClient()
+  const currentUser = useAuthStore((s) => s.user)
+
+  return useMutation({
+    mutationFn: ({
+      erp,
+      branchKey,
+      info,
+    }: {
+      erp: string
+      branchKey: string | null
+      info?: PinnedBranchInfo
+    }) =>
+      customBranchConfigService.savePinnedBranch(
+        erp,
+        branchKey,
+        currentUser?.username || currentUser?.name || 'admin',
+        info,
+      ),
+    onSuccess: (savedConfig, vars) => {
+      queryClient.setQueryData(queryKeys.customBranchConfig.config(), savedConfig)
+      queryClient.invalidateQueries({ queryKey: queryKeys.customBranchConfig.all })
+      notify(
+        vars.branchKey
+          ? 'Đã ghim chi nhánh: mọi người dùng sẽ thấy chi nhánh này đầu tiên khi vào Telesale.'
+          : 'Đã bỏ ghim chi nhánh.',
+        { type: 'success' },
+      )
+    },
+    onError: (err: any) => {
+      notify(err?.message || 'Không thể lưu chi nhánh ghim. Vui lòng thử lại.', { type: 'warning' })
     },
   })
 }

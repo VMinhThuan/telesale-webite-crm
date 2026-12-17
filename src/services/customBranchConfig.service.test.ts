@@ -78,4 +78,29 @@ describe('CustomBranchConfigService Unit Tests', () => {
     )
     expect(result.branchAddresses?.['locnuoc365_3']).toBe('Số 12 Đại Kim, Hoàng Mai, Hà Nội')
   })
+
+  it('savePinnedBranch: admin ghim chi nhánh cho từng ERP, bỏ ghim khi truyền null, đọc bản mới nhất từ R2', async () => {
+    const latest: CustomBranchConfigFile = {
+      version: '1.0', updatedAt: '2026-12-01T00:00:00.000Z', branches: [], branchAddresses: { locnuoc365_3: 'A' },
+      pinnedBranches: { zomzem: 'zomzem_104' },
+    }
+    const getSpy = vi.spyOn(customBranchConfigService, 'getLatestConfigFromStorage').mockResolvedValue(latest)
+    const saveSpy = vi.spyOn(customBranchConfigService, 'saveConfig').mockImplementation(async (cfg) => cfg)
+
+    const pinned = await customBranchConfigService.savePinnedBranch('locnuoc365', 'locnuoc365_6', 'admin_test')
+    expect(getSpy).toHaveBeenCalled()
+    // giữ nguyên ghim của ERP khác và các trường khác
+    expect(pinned.pinnedBranches).toEqual({ zomzem: 'zomzem_104', locnuoc365: 'locnuoc365_6' })
+    expect(pinned.branchAddresses).toEqual({ locnuoc365_3: 'A' })
+    expect(saveSpy).toHaveBeenCalledWith(expect.anything(), 'admin_test')
+
+    const unpinned = await customBranchConfigService.savePinnedBranch('zomzem', null)
+    expect(unpinned.pinnedBranches).toEqual({})
+    expect(unpinned.pinnedBranchInfo).toEqual({})
+
+    // Ghim kèm thông tin để sale không có chi nhánh này trong chiến dịch vẫn thấy
+    const info = { key: 'locnuoc365_6', id: 6, name: 'Chi Nhánh Bắc Giang', source_erp: 'locnuoc365' as const }
+    const withInfo = await customBranchConfigService.savePinnedBranch('locnuoc365', 'locnuoc365_6', 'admin', info)
+    expect(withInfo.pinnedBranchInfo?.locnuoc365).toEqual(info)
+  })
 })
