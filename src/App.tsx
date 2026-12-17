@@ -8,13 +8,16 @@ import {
   useNavigate,
 } from 'react-router-dom'
 import { Dialog } from '@/components/common/Dialog'
+import { ChatV2Toasts } from '@/components/common/ChatV2Toasts'
 import { ErrorBoundary } from '@/components/common/ErrorBoundary'
+import { FaceVerificationGate } from '@/components/common/FaceVerificationGate'
 import { FloatingCallWidget } from '@/components/common/FloatingCallWidget'
 import { ProtectedRoute } from '@/components/common/ProtectedRoute'
 import { Sidebar } from '@/components/common/Sidebar'
 import { Toast } from '@/components/common/Toast'
 import { Topbar } from '@/components/common/Topbar'
 import { TableSkeleton } from '@/components/ui/TableSkeleton'
+import { useChatV2Bootstrap } from '@/hooks/useChatV2'
 import { useEnums } from '@/hooks/useEnums'
 import sipService from '@/services/sipService'
 import tabLeaderService from '@/services/tabLeaderService'
@@ -48,8 +51,8 @@ const Training = lazy(() =>
 const Reports = lazy(() =>
   import('@/pages/Reports').then((m) => ({ default: m.Reports })),
 )
-const Chat = lazy(() =>
-  import('@/pages/Chat').then((m) => ({ default: m.Chat })),
+const ChatV2 = lazy(() =>
+  import('@/pages/ChatV2').then((m) => ({ default: m.ChatV2 })),
 )
 const SettingsPage = lazy(() =>
   import('@/pages/Settings').then((m) => ({ default: m.SettingsPage })),
@@ -69,6 +72,9 @@ const AppShell: React.FC = () => {
 
   // Tự động tải trước và cache toàn bộ danh mục enums vào React Query lúc mở ứng dụng
   useEnums()
+
+  // Chat nội bộ chạy nền (lưu trên R2) để có thông báo tin nhắn & nút đỏ ở mọi trang
+  useChatV2Bootstrap()
 
   // Khởi tạo và quản lý quyền sở hữu SIP giữa các Browser Tab toàn cục
   useEffect(() => {
@@ -302,7 +308,7 @@ const AppShell: React.FC = () => {
         return 'Tài liệu đào tạo'
       case '/reports':
         return 'Báo cáo'
-      case '/chat':
+      case '/chat-v2':
         return 'Chat nội bộ'
       case '/settings':
         return 'Cài đặt'
@@ -353,7 +359,9 @@ const AppShell: React.FC = () => {
                 element={<Training onOpenDialog={setDialog} setPage={handleNavigatePage} />}
               />
               <Route path="/reports" element={<Reports />} />
-              <Route path="/chat" element={<Chat />} />
+              {/* Module Trò chuyện cũ đã ẩn: mọi đường dẫn / liên kết cũ chuyển sang Chat nội bộ */}
+              <Route path="/chat" element={<Navigate to="/chat-v2" replace />} />
+              <Route path="/chat-v2" element={<ChatV2 />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/users" element={<UserManagement />} />
               <Route path="*" element={<Navigate to="/" replace />} />
@@ -368,6 +376,7 @@ const AppShell: React.FC = () => {
 
       {/* Floating Call Widget toàn cục bảo toàn phiên gọi liên trang */}
       <FloatingCallWidget />
+      <ChatV2Toasts />
 
       {/* Thông báo và Hộp thoại toàn cục */}
       <Toast
@@ -410,7 +419,10 @@ export const App: React.FC = () => {
               path="/*"
               element={
                 <ProtectedRoute>
-                  <AppShell />
+                  {/* Bắt buộc quét khuôn mặt thành công mới được vào ứng dụng */}
+                  <FaceVerificationGate>
+                    <AppShell />
+                  </FaceVerificationGate>
                 </ProtectedRoute>
               }
             />

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Edit2,
   MapPin,
+  Pin,
   RotateCcw,
   X,
 } from 'lucide-react'
@@ -32,6 +33,10 @@ export interface TelesaleSchedulePanelProps {
   branchAddress?: string
   isAdmin?: boolean
   onBranchChange?: (branchId: number, source_erp?: ErpSource) => void
+  /** Chi nhánh admin đã ghim: tự hiển thị đầu tiên mỗi khi vào Telesale */
+  pinnedBranchKey?: string
+  /** Chỉ truyền cho admin: có hàm này thì mới hiện nút ghim / bỏ ghim */
+  onTogglePin?: (branchKey: string) => void
   onResetToCampaignBranch?: () => void
   onUpdateAddress?: (newAddress: string) => Promise<void> | void
   orderDate: string
@@ -51,6 +56,8 @@ export const TelesaleSchedulePanel: React.FC<TelesaleSchedulePanelProps> = ({
   branchAddress,
   isAdmin,
   onBranchChange,
+  pinnedBranchKey,
+  onTogglePin,
   onResetToCampaignBranch,
   onUpdateAddress,
   orderDate,
@@ -89,6 +96,49 @@ export const TelesaleSchedulePanel: React.FC<TelesaleSchedulePanelProps> = ({
     if (!campaignBranchKey || !availableBranches.length) return null
     return availableBranches.find((b) => b.key === campaignBranchKey) || null
   }, [campaignBranchKey, availableBranches])
+
+  // Nút ghim cạnh mỗi chi nhánh: bấm để ghim / bỏ ghim (không đổi chi nhánh đang xem)
+  const renderPinButton = (branchKey: string, branchLabel: string) => {
+    const isPinned = pinnedBranchKey === branchKey
+    // Người không phải admin: không có nút, chỉ thấy dấu ghim ở chi nhánh admin đã ghim
+    if (!onTogglePin) {
+      return isPinned ? (
+        <span
+          title="Chi nhánh do admin ghim: hiển thị đầu tiên khi vào Telesale"
+          aria-label={`${branchLabel} do admin ghim`}
+          style={{ flexShrink: 0, width: '24px', height: '24px', display: 'grid', placeItems: 'center', color: '#d97706' }}
+        >
+          <Pin size={13} fill="currentColor" />
+        </span>
+      ) : null
+    }
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation()
+          onTogglePin(branchKey)
+        }}
+        aria-label={isPinned ? `Bỏ ghim ${branchLabel}` : `Ghim ${branchLabel}`}
+        aria-pressed={isPinned}
+        title={isPinned ? 'Bỏ ghim: không tự mở chi nhánh này nữa' : 'Ghim: luôn hiển thị chi nhánh này đầu tiên khi vào Telesale'}
+        style={{
+          flexShrink: 0,
+          width: '24px',
+          height: '24px',
+          display: 'grid',
+          placeItems: 'center',
+          borderRadius: '6px',
+          border: 'none',
+          background: isPinned ? '#fef3c7' : 'transparent',
+          color: isPinned ? '#d97706' : '#94a3b8',
+          cursor: 'pointer',
+        }}
+      >
+        <Pin size={13} fill={isPinned ? 'currentColor' : 'none'} />
+      </button>
+    )
+  }
 
   // Xử lý lưu địa chỉ inline
   const handleSaveAddress = async () => {
@@ -345,7 +395,10 @@ export const TelesaleSchedulePanel: React.FC<TelesaleSchedulePanelProps> = ({
                 >
                   {branchName || 'Chi nhánh'}
                 </span>
-                {isDifferentFromCampaign && (
+                {currentBranchKey && currentBranchKey === pinnedBranchKey && (
+                  <Pin size={12} fill="currentColor" style={{ color: '#d97706', flexShrink: 0 }} aria-label="Chi nhánh đã ghim" />
+                )}
+                {isDifferentFromCampaign && currentBranchKey !== pinnedBranchKey && (
                   <span
                     style={{
                       fontSize: '9.5px',
@@ -396,6 +449,7 @@ export const TelesaleSchedulePanel: React.FC<TelesaleSchedulePanelProps> = ({
                     <div style={{ padding: '4px 8px', fontSize: '10px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
                       Chi nhánh gốc chiến dịch
                     </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '2px', marginBottom: '4px' }}>
                     <button
                       type="button"
                       onClick={() => {
@@ -406,7 +460,8 @@ export const TelesaleSchedulePanel: React.FC<TelesaleSchedulePanelProps> = ({
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        width: '100%',
+                        flex: 1,
+                        minWidth: 0,
                         padding: '6px 8px',
                         borderRadius: '6px',
                         border: 'none',
@@ -416,7 +471,6 @@ export const TelesaleSchedulePanel: React.FC<TelesaleSchedulePanelProps> = ({
                         fontSize: '11.5px',
                         cursor: 'pointer',
                         textAlign: 'left',
-                        marginBottom: '4px',
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -427,6 +481,8 @@ export const TelesaleSchedulePanel: React.FC<TelesaleSchedulePanelProps> = ({
                         Gốc
                       </span>
                     </button>
+                    {renderPinButton(campaignBranch.key, campaignBranch.name)}
+                    </div>
                     <div style={{ height: '1px', background: '#e2e8f0', margin: '4px 0' }} />
                   </>
                 )}
@@ -435,13 +491,14 @@ export const TelesaleSchedulePanel: React.FC<TelesaleSchedulePanelProps> = ({
                 <div style={{ padding: '4px 8px', fontSize: '10px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
                   Các chi nhánh khác ({availableBranches.filter((b) => b.key !== campaignBranchKey).length})
                 </div>
-                {availableBranches
+                {[...availableBranches]
                   .filter((b) => b.key !== campaignBranchKey)
+                  .sort((a, b) => Number(b.key === pinnedBranchKey) - Number(a.key === pinnedBranchKey))
                   .map((b) => {
                     const isSelected = currentBranchKey === b.key
                     return (
+                      <div key={b.key} style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
                       <button
-                        key={b.key}
                         type="button"
                         onClick={() => {
                           onBranchChange?.(b.id, b.source_erp)
@@ -451,7 +508,8 @@ export const TelesaleSchedulePanel: React.FC<TelesaleSchedulePanelProps> = ({
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          width: '100%',
+                          flex: 1,
+                          minWidth: 0,
                           padding: '6px 8px',
                           borderRadius: '6px',
                           border: 'none',
@@ -468,6 +526,8 @@ export const TelesaleSchedulePanel: React.FC<TelesaleSchedulePanelProps> = ({
                           <span>{b.name}</span>
                         </div>
                       </button>
+                      {renderPinButton(b.key, b.name)}
+                      </div>
                     )
                   })}
               </div>

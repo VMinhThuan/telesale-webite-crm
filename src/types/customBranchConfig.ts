@@ -18,6 +18,17 @@ export interface CustomBranchConfigFile {
   updatedBy?: string
   branches: CustomBranchItem[]
   branchAddresses?: Record<string, string> // key: `${source_erp}_${branch_id}` -> địa chỉ chi nhánh
+  /** Chi nhánh do ADMIN ghim cho từng ERP: `${source_erp}` -> `${source_erp}_${branch_id}`. Mọi người dùng vào Telesale đều thấy chi nhánh này đầu tiên */
+  pinnedBranches?: Record<string, string>
+  /** Thông tin chi nhánh đã ghim (theo ERP), để người dùng không có chi nhánh này trong chiến dịch của mình vẫn thấy */
+  pinnedBranchInfo?: Record<string, PinnedBranchInfo>
+}
+
+export interface PinnedBranchInfo {
+  key: string
+  id: number
+  name: string
+  source_erp: ErpSource
 }
 
 export const defaultCustomBranchConfig: CustomBranchConfigFile = {
@@ -25,4 +36,6 @@ export const defaultCustomBranchConfig: CustomBranchConfigFile = {
   updatedAt: new Date().toISOString(),
   branches: [],
   branchAddresses: {},
+  pinnedBranches: {},
+  pinnedBranchInfo: {},
 }

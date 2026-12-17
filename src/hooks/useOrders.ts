@@ -7,6 +7,7 @@ import orderService, {
 } from '../services/order.service'
 import { ApiPaginatedResult, ErpSource, OrderDto } from '../types/api'
 import { queryKeys } from '../constants/queryKeys'
+import { customerScopeKey, mergeOrderPages, UserScope } from '../utils/customerScope'
 import { notify } from '../utils/notify'
 
 // Giữ lại alias query key để đảm bảo tương thích ngược 100% với các component cũ
@@ -17,6 +18,50 @@ export const BRANCH_SLOTS_QUERY_KEY = queryKeys.orders.all
  * Hook truy vấn danh sách đơn hàng theo ngày hẹn kèm phân trang và tìm kiếm
  * Sử dụng placeholderData: keepPreviousData giúp chuyển trang và lọc mượt mà, không giật lag
  */
+/**
+ * Tải 1 trang đơn hàng theo phạm vi nhân sự. Phạm vi "members" (trưởng nhóm xem cả nhóm) gọi song song
+ * từng thành viên, mỗi người lấy từ đầu tới hết trang đang xem rồi gộp theo lịch hẹn.
+ */
+export async function fetchScopedOrders(
+  params: OrderQueryParams,
+  scope: UserScope,
+): Promise<ApiPaginatedResult<OrderDto> & { skippedMembers?: number }> {
+  if (scope.mode === 'all') return orderService.getOrders(params)
+  if (scope.mode === 'user') return orderService.getOrders({ ...params, user_id: scope.userId })
+
+  const page = params.page || 1
+  const pageSize = params.page_size || 10
+  const results = await Promise.allSettled(
+    scope.userIds.map((userId) =>
+      orderService.getOrders({ ...params, user_id: userId, page: 1, page_size: page * pageSize }),
+    ),
+  )
+  const ok = results.filter(
+    (r): r is PromiseFulfilledResult<ApiPaginatedResult<OrderDto>> => r.status === 'fulfilled',
+  )
+  // Mọi thành viên đều lỗi (VD 403 hết) → báo lỗi; chỉ vài người lỗi → vẫn hiện số còn lại
+  if (ok.length === 0 && results.length > 0) {
+    throw (results[0] as PromiseRejectedResult).reason
+  }
+  return {
+    ...mergeOrderPages(ok.map((r) => r.value), page, pageSize),
+    skippedMembers: results.length - ok.length,
+  }
+}
+
+export const scopedOrdersKey = (params: OrderQueryParams, scope: UserScope) =>
+  [...queryKeys.orders.lists(), 'scoped', params, customerScopeKey(scope)] as const
+
+export function useScopedOrdersList(params: OrderQueryParams, scope: UserScope) {
+  return useQuery({
+    queryKey: scopedOrdersKey(params, scope),
+    queryFn: () => fetchScopedOrders(params, scope),
+    placeholderData: keepPreviousData,
+    staleTime: 1000 * 60 * 2,
+    retry: (count, err: any) => (err?.response?.status === 403 ? false : count < 1),
+  })
+}
+
 export function useOrdersList(params?: OrderQueryParams) {
   return useQuery({
     queryKey: queryKeys.orders.list(params),

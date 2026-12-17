@@ -204,7 +204,7 @@ export const telesaleService = {
    * Lấy thống kê hiệu suất đàm thoại trong ngày hoặc khoảng ngày từ hệ thống ERP đang đăng nhập
    */
   async getDailyResults(
-    date?: string | { from_date?: string; to_date?: string },
+    date?: string | { from_date?: string; to_date?: string; user_id?: number },
     _source_erp: ErpSource | 'all' = 'all',
   ): Promise<DailyResultDto | null> {
     const payload: Record<string, any> = {}
@@ -214,6 +214,8 @@ export const telesaleService = {
     } else if (date && typeof date === 'object') {
       if (date.from_date) payload.from_date = date.from_date
       if (date.to_date) payload.to_date = date.to_date
+      // Chỉ quản lý / admin: xem số liệu của 1 nhân sự (ERP trả 403 nếu ngoài phạm vi)
+      if (date.user_id) payload.user_id = date.user_id
     }
 
     const activeErp = getActiveErp()
@@ -235,7 +237,12 @@ export const telesaleService = {
     _source_erp: ErpSource | 'all' = 'all',
   ): Promise<DailyResultDto[]> {
     const activeErp = getActiveErp()
-    const response = await apiClient.post<any, any>(API_ENDPOINTS.DAILY_RESULTS, payload || {})
+    // API 10b mặc định chỉ trả 50 dòng: xin tối đa 1000 để quản lý / admin thấy đủ nhân viên
+    const response = await apiClient.post<any, any>(API_ENDPOINTS.DAILY_RESULTS, {
+      start: 0,
+      length: 1000,
+      ...(payload || {}),
+    })
     return this._extractDailyResultsList(response.result || response, activeErp)
   },
 

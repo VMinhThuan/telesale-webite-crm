@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react'
+import { AlertTriangle } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
@@ -19,9 +20,12 @@ import {
   calculateCommission,
   calculateTotalWorkingMinutes,
   formatWorkingTime,
-  useAttendance,
-  useDailyResults,
+  useScopedAttendance,
+  useScopedDailyResults,
 } from '../../hooks/useTelesale'
+import { useEmployeeFilter } from '../../hooks/useEmployeeFilter'
+import { DashboardScope } from '../../utils/dashboardScope'
+import { EmployeeFilter } from '../../components/common/EmployeeFilter'
 import { useOrdersList } from '../../hooks/useOrders'
 import { useCustomersList } from '../../hooks/useCustomers'
 import {
@@ -466,17 +470,43 @@ export const Dashboard: React.FC<DashboardProps> = ({ period: _period }) => {
     setShowCustomInputs(false)
   }
 
+  // 1b. Bộ lọc nhân sự: admin xem mọi người, trưởng nhóm chỉ xem thành viên trong nhóm của mình
+  const {
+    canFilter: canFilterEmployees,
+    isAdmin,
+    isLeader,
+    myId,
+    options: employeeOptions,
+    selected: effectiveEmployee,
+    setSelected: setSelectedEmployee,
+    subjectName,
+    allLabel: employeeAllLabel,
+    leaderMemberIds,
+    noGroupMembers,
+  } = useEmployeeFilter()
+
+  const scope: DashboardScope = useMemo(() => {
+    if (!canFilterEmployees) return { mode: 'self' }
+    if (effectiveEmployee === 'all') {
+      return { mode: 'sum', allowedIds: isAdmin ? null : leaderMemberIds }
+    }
+    const id = effectiveEmployee === 'self' ? myId : effectiveEmployee
+    return { mode: 'user', userId: Number(id) }
+  }, [canFilterEmployees, effectiveEmployee, isAdmin, leaderMemberIds, myId])
+
   // 2. Dữ liệu hiệu suất telesale theo khoảng ngày chọn (API 10b: POST /api/telesale/daily-results)
-  const { data: dailyResults } = useDailyResults({
-    from_date: dateRange.fromDate,
-    to_date: dateRange.toDate,
-  })
+  const scopedRange = { from_date: dateRange.fromDate, to_date: dateRange.toDate }
+  const {
+    data: scopedDaily,
+    error: dailyError,
+    isFetching: isFetchingDaily,
+  } = useScopedDailyResults(scopedRange, scope)
+  const dailyResults = scopedDaily?.result ?? null
+  const dailyRowCount = scopedDaily?.rowCount ?? 0
+  const dailyForbidden = (dailyError as any)?.response?.status === 403
 
   // 3. Dữ liệu chấm công nhân viên (API 09: POST /api/telesale/attendance)
-  const { data: attendanceData } = useAttendance({
-    from_date: dateRange.fromDate,
-    to_date: dateRange.toDate,
-  })
+  const { data: attendanceData } = useScopedAttendance(scopedRange, scope)
 
   // 4. Lấy danh sách việc cần làm của NGÀY HÔM NAY (cố định để tác nghiệp trong ca)
   const todayStr = useMemo(() => dayjs().format('YYYY-MM-DD'), [])
@@ -627,12 +657,37 @@ export const Dashboard: React.FC<DashboardProps> = ({ period: _period }) => {
               Tổng quan hiệu suất Telesale
             </h2>
             <span style={{ fontSize: '11px', color: '#7a8ba3' }}>
-              Đang xem: <b>{dateRange.label}</b> · Dữ liệu thời gian thực từ ERP
+              Đang xem: <b>{dateRange.label}</b>
+              {canFilterEmployees && (
+                <>
+                  {' '}· Nhân sự: <b>{subjectName}</b>
+                  {scope.mode === 'sum' && !isFetchingDaily && (
+                    <> ({dailyRowCount}{!isAdmin ? `/${leaderMemberIds.length}` : ''} người có số liệu)</>
+                  )}
+                </>
+              )}
+              {' '}· Dữ liệu thời gian thực từ ERP
             </span>
           </div>
 
           {/* Thanh công cụ Preset bộ chọn ngày */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            {canFilterEmployees && (
+              <EmployeeFilter
+                value={effectiveEmployee}
+                onChange={setSelectedEmployee}
+                allLabel={employeeAllLabel}
+                selfLabel="Của tôi"
+                options={employeeOptions}
+                currentLabel={subjectName}
+                disableAll={noGroupMembers}
+                emptyHint={
+                  isLeader
+                    ? 'Bạn chưa có thành viên nào trong nhóm. Admin xếp nhóm ở mục Quản lý nhân viên.'
+                    : 'Chưa tải được danh sách nhân sự.'
+                }
+              />
+            )}
             <button
               type="button"
               onClick={() => handleSelectPreset('today')}
@@ -722,6 +777,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ period: _period }) => {
             </button>
           </div>
         </div>
+
+        {dailyForbidden && (
+          <div className="dbf-error" role="alert">
+            <AlertTriangle size={14} /> ERP không cho phép bạn xem số liệu của nhân sự này (ngoài phạm vi
+            được cấp quyền). Hãy chọn nhân sự khác hoặc nhờ admin điều chỉnh quyền trên ERP.
+          </div>
+        )}
 
         {/* Khối nhập tùy chọn ngày nếu bấm Tùy chọn */}
         {showCustomInputs && (
@@ -815,7 +877,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ period: _period }) => {
       </section>
 
       {/* Biểu đồ hoa hồng 7 ngày gần nhất (chỉ hiển thị với Sale CTV / Admin có quyền xem hoa hồng) */}
-      {canViewCommission && <Commission7DaysChart />}
+      {canViewCommission && (
+        <Commission7DaysChart scope={scope} subjectLabel={canFilterEmployees ? subjectName : undefined} />
+      )}
 
       {/* Phễu chuyển đổi cuộc gọi (Call Conversion Funnel 4 tầng + 5 khối chỉ số) */}
       <CallConversionFunnel

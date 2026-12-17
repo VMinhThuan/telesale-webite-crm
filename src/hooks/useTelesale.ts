@@ -7,6 +7,12 @@ import { AttendanceDto, ErpSource, SaveCallResultPayload } from '../types/api'
 import { queryKeys } from '../constants/queryKeys'
 import { notify } from '../utils/notify'
 import dayjs from '../lib/dayjs'
+import {
+  DashboardScope,
+  filterRowsByIds,
+  scopeKey,
+  sumDailyResults,
+} from '../utils/dashboardScope'
 
 // Giữ lại alias query key để đảm bảo tương thích ngược 100%
 export const CAMPAIGNS_QUERY_KEY = queryKeys.telesale.campaigns()
@@ -44,6 +50,65 @@ export function useDailyResults(
     queryKey: queryKeys.telesale.dailyResults(dateKey, source_erp),
     queryFn: () => telesaleService.getDailyResults(date, source_erp),
     staleTime: 1000 * 60 * 2, // 2 phút
+  })
+}
+
+/**
+ * Lấy số liệu của trang Tổng quan theo phạm vi (chính mình / 1 nhân sự / cộng dồn nhiều nhân sự)
+ */
+export async function fetchScopedDailyResult(
+  range: { from_date: string; to_date: string },
+  scope: DashboardScope,
+): Promise<{ result: import('../types/api').DailyResultDto | null; rowCount: number }> {
+  if (scope.mode === 'self') {
+    const result = await telesaleService.getDailyResults(range)
+    return { result, rowCount: result ? 1 : 0 }
+  }
+  if (scope.mode === 'user') {
+    const result = await telesaleService.getDailyResults({ ...range, user_id: scope.userId })
+    return { result, rowCount: result ? 1 : 0 }
+  }
+  const rows = filterRowsByIds(await telesaleService.getDailyResultsList(range), scope.allowedIds)
+  return { result: sumDailyResults(rows), rowCount: rows.length }
+}
+
+/**
+ * Hook số liệu Tổng quan theo phạm vi xem (API 10b)
+ */
+export function useScopedDailyResults(
+  range: { from_date: string; to_date: string },
+  scope: DashboardScope,
+) {
+  return useQuery({
+    queryKey: queryKeys.telesale.scopedDaily(range.from_date, range.to_date, scopeKey(scope)),
+    queryFn: () => fetchScopedDailyResult(range, scope),
+    staleTime: 1000 * 60 * 2,
+    retry: (count, err: any) => (err?.response?.status === 403 ? false : count < 1),
+  })
+}
+
+/**
+ * Chấm công theo phạm vi xem (API 09)
+ */
+export function useScopedAttendance(
+  range: { from_date: string; to_date: string },
+  scope: DashboardScope,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.reports.attendance({ ...range, scope: scopeKey(scope) })],
+    queryFn: async () => {
+      if (scope.mode === 'user') {
+        return telesaleService.getAttendance({ ...range, user_id: scope.userId, start: 0, length: 1000 })
+      }
+      const res = await telesaleService.getAttendance({ ...range, start: 0, length: 1000 })
+      if (scope.mode === 'sum') {
+        return { ...res, items: filterRowsByIds(res.items || [], scope.allowedIds) }
+      }
+      return res
+    },
+    placeholderData: keepPreviousData,
+    staleTime: 1000 * 60 * 5,
+    retry: (count, err: any) => (err?.response?.status === 403 ? false : count < 1),
   })
 }
 
@@ -96,9 +161,9 @@ export interface DailyCommissionItem {
  * Do Backend API daily-results gộp tất cả các ngày trong khoảng thành 1 dòng,
  * giải pháp chuẩn hóa là gọi song song 7 ngày và gộp kết quả trên FE.
  */
-export function useLast7DaysDailyResults() {
+export function useLast7DaysDailyResults(scope: DashboardScope = { mode: 'self' }) {
   return useQuery<DailyCommissionItem[]>({
-    queryKey: queryKeys.telesale.last7DaysCommission(),
+    queryKey: queryKeys.telesale.last7DaysCommission(scopeKey(scope)),
     queryFn: async () => {
       const today = dayjs()
       const dates = Array.from({ length: 7 }, (_, i) => {
@@ -116,7 +181,10 @@ export function useLast7DaysDailyResults() {
       }
 
       const results = await Promise.allSettled(
-        dates.map((dateStr) => telesaleService.getDailyResults(dateStr)),
+        dates.map(async (dateStr) => {
+          const { result } = await fetchScopedDailyResult({ from_date: dateStr, to_date: dateStr }, scope)
+          return result
+        }),
       )
 
       return dates.map((dateStr, idx) => {

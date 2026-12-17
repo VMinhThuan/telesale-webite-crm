@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
+  AlertTriangle,
   BadgeCheck,
   BarChart3,
   Building2,
@@ -26,8 +27,8 @@ import {
 } from 'lucide-react'
 import clsx from 'clsx'
 import { useQueryClient } from '@tanstack/react-query'
-import orderService from '../../services/order.service'
-import { queryKeys } from '../../constants/queryKeys'
+import { EmployeeFilter } from '../../components/common/EmployeeFilter'
+import { useEmployeeFilter } from '../../hooks/useEmployeeFilter'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { ErrorState } from '../../components/ui/ErrorState'
 import { Pagination } from '../../components/ui/Pagination'
@@ -39,7 +40,9 @@ import {
   useBranchSlots,
   useConfirmOrderMutation,
   useLuiHuyOrderMutation,
-  useOrdersList,
+  fetchScopedOrders,
+  scopedOrdersKey,
+  useScopedOrdersList,
   useRescheduleOrderMutation,
 } from '../../hooks/useOrders'
 import { useCampaigns } from '../../hooks/useTelesale'
@@ -146,6 +149,19 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
   const pq = determinePhanQuyen(user)
   const canAdjustAppointment = pq === 'admin' || pq === 'truong_nhom'
 
+  // Bộ lọc thành viên: admin chọn bất kỳ nhân sự, trưởng nhóm chỉ thấy thành viên trong nhóm của mình
+  const {
+    userScope,
+    canFilter: canFilterEmployees,
+    isAdmin: isAdminFilter,
+    options: employeeOptions,
+    selected: selectedEmployee,
+    setSelected: setSelectedEmployee,
+    subjectName,
+    allLabel: employeeAllLabel,
+    noGroupMembers,
+  } = useEmployeeFilter()
+
   // Trích xuất danh sách tất cả các chi nhánh khả dụng từ chiến dịch của hệ thống ERP hiện tại
   const availableBranches = useMemo(() => {
     const map = new Map<string, { key: string; id: number; name: string; source_erp: ErpSource }>()
@@ -228,7 +244,7 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
     paginationProps,
   } = usePagination({
     initialPageSize: 10,
-    resetDeps: [debouncedQuery, activeDateTab, statusFilter, selectedBranchId],
+    resetDeps: [debouncedQuery, activeDateTab, statusFilter, selectedBranchId, selectedEmployee],
   })
 
   // Đơn hàng đang được chọn xem chi tiết
@@ -297,22 +313,16 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
     data: ordersResponse,
     isLoading,
     isError,
+    error: ordersError,
     refetch,
-  } = useOrdersList(orderQueryParams)
+  } = useScopedOrdersList(orderQueryParams, userScope)
+  const scopeForbidden = (ordersError as any)?.response?.status === 403
 
   // Chiến lược Hover Prefetching cho phân trang: Tải trước trang tiếp theo khi di chuột
   const handlePrefetchPage = (targetPage: number) => {
     queryClient.prefetchQuery({
-      queryKey: queryKeys.orders.list({
-        ...orderQueryParams,
-        start: (targetPage - 1) * 10,
-      }),
-      queryFn: () =>
-        orderService.getOrders({
-          ...orderQueryParams,
-          page: targetPage,
-          page_size: 10,
-        }),
+      queryKey: scopedOrdersKey({ ...orderQueryParams, page: targetPage }, userScope),
+      queryFn: () => fetchScopedOrders({ ...orderQueryParams, page: targetPage }, userScope),
       staleTime: 1000 * 60 * 2,
     })
   }
@@ -603,15 +613,42 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
                 <p className="eyebrow">LỊCH HẸN</p>
                 <h2>Danh sách đơn hàng</h2>
               </div>
-              <button
-                className="icon-button"
-                type="button"
-                onClick={() => refetch()}
-                title="Tải lại danh sách"
-              >
-                <MoreHorizontal size={19} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {/* Lọc theo thành viên: admin chọn bất kỳ nhân sự, trưởng nhóm chỉ thấy thành viên trong nhóm */}
+                {canFilterEmployees && (
+                  <EmployeeFilter
+                    className="dbf-lg"
+                    value={selectedEmployee}
+                    onChange={setSelectedEmployee}
+                    allLabel={employeeAllLabel}
+                    selfLabel="Của tôi"
+                    options={employeeOptions}
+                    currentLabel={subjectName}
+                    disableAll={noGroupMembers}
+                    emptyHint={
+                      isAdminFilter
+                        ? 'Chưa tải được danh sách nhân sự.'
+                        : 'Bạn chưa có thành viên nào trong nhóm. Admin xếp nhóm ở mục Quản lý nhân viên.'
+                    }
+                  />
+                )}
+                <button
+                  className="icon-button"
+                  type="button"
+                  onClick={() => refetch()}
+                  title="Tải lại danh sách"
+                >
+                  <MoreHorizontal size={19} />
+                </button>
+              </div>
             </div>
+
+            {scopeForbidden && (
+              <div className="dbf-error" role="alert" style={{ margin: '0 0 12px' }}>
+                <AlertTriangle size={14} /> ERP không cho phép bạn xem đơn của nhân sự này (ngoài phạm vi được cấp
+                quyền). Hãy chọn nhân sự khác hoặc nhờ admin điều chỉnh quyền trên ERP.
+              </div>
+            )}
 
             {/* Bộ lọc tìm kiếm, chi nhánh và trạng thái */}
             <div className="order-filters">
@@ -804,7 +841,7 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
 
             {/* Bảng hiển thị danh sách đơn hàng */}
             <div className="lead-table-wrap">
-              {isError ? (
+              {isError && !scopeForbidden ? (
                 <ErrorState
                   message="Không thể tải dữ liệu đơn hàng từ máy chủ"
                   onRetry={() => refetch()}

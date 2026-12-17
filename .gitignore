@@ -8,3 +8,5 @@ dist/
 .vercel
 doc_BE_API
 scripts
+# Cấu hình công cụ AI / chạy thử local
+.claude/

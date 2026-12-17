@@ -58,6 +58,8 @@ export const orderService = {
         total: typeof res.total === 'number' ? res.total : items.length,
       }
     } catch (err) {
+      // Khi lọc theo nhân sự phải báo lỗi (VD 403 ngoài phạm vi) thay vì hiện danh sách trống gây hiểu nhầm
+      if (payload.user_id) throw err
       console.warn(`[Multi-ERP] Lỗi tải đơn hàng từ ${source_erp}:`, err)
       return { items: [], total: 0 }
     }
@@ -80,6 +82,8 @@ export const orderService = {
     if (params?.status && params.status !== 'all') payload.status = params.status
     if (params?.search) payload.search = params.search
     if (params?.branch_id !== undefined) payload.branch_id = params.branch_id
+    // Chỉ quản lý / admin: xem đơn của 1 nhân sự (ERP trả 403 nếu ngoài phạm vi)
+    if (params?.user_id) payload.user_id = params.user_id
 
     return this._fetchOrdersSingle(apiClient, payload, activeErp)
   },

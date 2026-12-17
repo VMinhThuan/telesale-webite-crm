@@ -14,9 +14,12 @@ import {
 } from 'lucide-react'
 import {
   useCustomerDetail,
-  useCustomersList,
   useSaveCareLogMutation,
+  useScopedCustomersList,
 } from '../../hooks/useCustomers'
+import { useEmployeeFilter } from '../../hooks/useEmployeeFilter'
+import { EmployeeFilter } from '../../components/common/EmployeeFilter'
+import { CustomerScope } from '../../utils/customerScope'
 import {
   useAssignKanbanCustomerMutation,
   useKanbanConfig,
@@ -74,6 +77,23 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
   const activeErp = useAuthStore((s) => s.activeErp)
   const userBranchId = user?.branchId
   const isAdmin = determinePhanQuyen(user) === 'admin'
+
+  // Bộ lọc nhân sự: admin chọn bất kỳ nhân sự nào, trưởng nhóm chỉ thấy thành viên trong nhóm
+  const {
+    userScope,
+    canFilter: canFilterEmployees,
+    options: employeeOptions,
+    selected: selectedEmployee,
+    setSelected: setSelectedEmployee,
+    subjectName,
+    allLabel: employeeAllLabel,
+    isAdmin: isAdminFilter,
+    noGroupMembers,
+  } = useEmployeeFilter()
+
+  const customerScope: CustomerScope = userScope
+  // Khi đang lọc theo nhân sự, thẻ ở cột tự tạo (lưu trên R2, không có thông tin chủ khách) chỉ hiện nếu khách nằm trong dữ liệu đã lọc
+  const restrictAssignments = customerScope.mode !== 'all'
 
   // Chế độ hiển thị: Bảng Kanban (ảnh 1) | Việc hôm nay (ảnh 2)
   const [viewMode, setViewMode] = useState<'kanban' | 'today'>('kanban')
@@ -192,36 +212,39 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
     [selectedBranchId, debouncedSearch],
   )
 
-  const consultingQuery = useCustomersList({
+  const consultingQuery = useScopedCustomersList({
     ...baseFilter,
     care_status: 'consulting',
     page_size: columnLimits.consulting || INITIAL_COLUMN_PAGE_SIZE,
-  })
-  const callbackQuery = useCustomersList({
+  }, customerScope)
+  const callbackQuery = useScopedCustomersList({
     ...baseFilter,
     care_status: 'callback',
     page_size: columnLimits.callback || INITIAL_COLUMN_PAGE_SIZE,
-  })
-  const scheduledQuery = useCustomersList({
+  }, customerScope)
+  const scheduledQuery = useScopedCustomersList({
     ...baseFilter,
     care_status: 'scheduled',
     page_size: columnLimits.scheduled || INITIAL_COLUMN_PAGE_SIZE,
-  })
+  }, customerScope)
   // Khách đã tạo đơn có thể đã đổi customer_status khỏi 'potential' trên ERP -> lọc trực tiếp theo care_status: 'closed'
-  const closedQuery = useCustomersList({
+  const closedQuery = useScopedCustomersList({
     branch_id: selectedBranchId,
     search: debouncedSearch.trim() || undefined,
     page: 1,
     care_status: 'closed',
     page_size: columnLimits.closed || INITIAL_COLUMN_PAGE_SIZE,
-  })
+  }, customerScope)
 
   const todayStr = useMemo(() => dayjs().format('YYYY-MM-DD'), [])
-  const todayQuery = useCustomersList({
+  const todayQuery = useScopedCustomersList({
     ...baseFilter,
     next_care_date: todayStr,
     page_size: todayLimit,
-  })
+  }, customerScope)
+  const scopeForbidden = [consultingQuery, callbackQuery, scheduledQuery, closedQuery, todayQuery].some(
+    (q) => (q.error as any)?.response?.status === 403,
+  )
   const todayLoadedFromApi = todayQuery.data?.items?.length || 0
   const todayApiTotal = todayQuery.data?.total || 0
   const hasMoreToday = todayLoadedFromApi < todayApiTotal
@@ -310,6 +333,7 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
         // Cột tạo thêm bởi Admin: nạp từ assignments R2, enrich bằng bản mới nhất từ ERP nếu có
         const assignedLeads = activeErpCustomAssignments
           .filter((a) => a.column_id === col.id)
+          .filter((a) => !restrictAssignments || freshLeadById.has(a.customer_id))
           .sort(
             (a, b) =>
               new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime(),
@@ -350,6 +374,7 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
     overriddenCustomerKeys,
     activeErpCustomAssignments,
     activeErp,
+    restrictAssignments,
   ])
 
   // Danh sách cho chế độ "Việc hôm nay" (gom khách có lịch hôm nay + khách quá hạn từ các cột đang mở)
@@ -771,7 +796,33 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
                   <span>Quản lý cột</span>
                 </button>
               )}
+
+              {/* Lọc theo nhân sự: admin chọn nhân viên kinh doanh, trưởng nhóm chỉ thấy thành viên trong nhóm */}
+              {canFilterEmployees && (
+                <EmployeeFilter
+                  className="dbf-lg"
+                  value={selectedEmployee}
+                  onChange={setSelectedEmployee}
+                  allLabel={employeeAllLabel}
+                  selfLabel="Của tôi"
+                  options={employeeOptions}
+                  currentLabel={subjectName}
+                  disableAll={noGroupMembers}
+                  emptyHint={
+                    isAdminFilter
+                      ? 'Chưa tải được danh sách nhân sự.'
+                      : 'Bạn chưa có thành viên nào trong nhóm. Admin xếp nhóm ở mục Quản lý nhân viên.'
+                  }
+                />
+              )}
             </div>
+
+            {scopeForbidden && (
+              <div className="dbf-error" role="alert" style={{ flex: '1 1 100%', margin: 0 }}>
+                <AlertTriangle size={14} /> ERP không cho phép bạn xem khách của nhân sự này (ngoài phạm vi được cấp
+                quyền). Hãy chọn nhân sự khác hoặc nhờ admin điều chỉnh quyền trên ERP.
+              </div>
+            )}
 
             {/* Phải: Tìm kiếm + Lọc chi nhánh + Lọc theo Cột Kanban / Kết quả + Refresh */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flex: '1 1 auto', justifyContent: 'flex-end' }}>
