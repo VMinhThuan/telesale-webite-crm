@@ -86,6 +86,13 @@ export const UserManagement: React.FC = () => {
   // Chuẩn hóa danh sách nhân sự từ ERP
   const normalizedUsers = useMemo(() => normalizeErpUsers(rawUserLists), [rawUserLists])
 
+  // Danh sách nhân viên chỉ hiển thị phân quyền Nhân viên (nv) và Trưởng nhóm (tl).
+  // normalizedUsers (đầy đủ) vẫn dùng cho tên thành viên nhóm và lưu cấu hình để không ảnh hưởng người ẩn.
+  const staffUsers = useMemo(
+    () => normalizedUsers.filter((u) => u.phanQuyenCode === MEMBER_CODE || u.phanQuyenCode === LEADER_CODE),
+    [normalizedUsers],
+  )
+
   // 3. Nhóm CTV (trưởng nhóm & thành viên) của ERP đang đăng nhập
   const { groups, isLoading: isLoadingGroups, refetch: refetchGroups } = useUserGroups()
   const [activeTab, setActiveTab] = useState<'users' | 'groups'>('users')
@@ -121,23 +128,12 @@ export const UserManagement: React.FC = () => {
 
   // Thống kê số lượng nhân sự theo từng chức vụ
   const roleCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      gd: 0,
-      tp: 0,
-      tl: 0,
-      tt: 0,
-      nv: 0,
-    }
-    normalizedUsers.forEach((u) => {
-      const code = u.phanQuyenCode
-      if (counts[code] !== undefined) {
-        counts[code]++
-      } else {
-        counts.nv++
-      }
+    const counts: Record<string, number> = { tl: 0, nv: 0 }
+    staffUsers.forEach((u) => {
+      counts[u.phanQuyenCode === LEADER_CODE ? 'tl' : 'nv']++
     })
     return counts
-  }, [normalizedUsers])
+  }, [staffUsers])
 
   // Xử lý thay đổi role của 1 nhân viên (lưu theo cả ID và username)
   const handleRoleChange = (userId: string | number, newRole: SaleRoleType, username?: string) => {
@@ -205,7 +201,7 @@ export const UserManagement: React.FC = () => {
   // Danh sách nhân sự sau khi lọc & tìm kiếm
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return normalizedUsers.filter((u) => {
+    return staffUsers.filter((u) => {
       const currentRole =
         localRoles[String(u.id)] ||
         (u.username ? localRoles[u.username] : undefined) ||
@@ -231,13 +227,13 @@ export const UserManagement: React.FC = () => {
         (u.department && u.department.toLowerCase().includes(q))
       )
     })
-  }, [normalizedUsers, localRoles, searchQuery, filterRole, filterChucVu])
+  }, [staffUsers, localRoles, searchQuery, filterRole, filterChucVu])
 
   // Thống kê nhanh
   const stats = useMemo(() => {
     let congTyCount = 0
     let ctvCount = 0
-    normalizedUsers.forEach((u) => {
+    staffUsers.forEach((u) => {
       const r =
         localRoles[String(u.id)] ||
         (u.username ? localRoles[u.username] : undefined) ||
@@ -246,7 +242,7 @@ export const UserManagement: React.FC = () => {
       else congTyCount++
     })
     return {
-      total: normalizedUsers.length,
+      total: staffUsers.length,
       congTy: congTyCount,
       ctv: ctvCount,
       lastUpdated: remoteConfig?.updatedAt
@@ -254,7 +250,7 @@ export const UserManagement: React.FC = () => {
         : 'Chưa có',
       updatedBy: remoteConfig?.updatedBy || 'Hệ thống',
     }
-  }, [normalizedUsers, localRoles, remoteConfig])
+  }, [staffUsers, localRoles, remoteConfig])
 
   // Nếu không phải admin, hiển thị cảnh báo phân quyền
   if (!isAdmin) {
@@ -560,7 +556,7 @@ export const UserManagement: React.FC = () => {
           onClick={() => setActiveTab('users')}
         >
           <Users size={15} /> Danh sách nhân viên
-          <span>{normalizedUsers.length}</span>
+          <span>{staffUsers.length}</span>
         </button>
         <button
           type="button"
@@ -648,11 +644,8 @@ export const UserManagement: React.FC = () => {
                 cursor: 'pointer',
               }}
             >
-              <option value="all">Tất cả chức vụ ({normalizedUsers.length})</option>
-              <option value="gd">Giám đốc ({roleCounts.gd || 0})</option>
-              <option value="tp">Trưởng phòng ({roleCounts.tp || 0})</option>
+              <option value="all">Tất cả chức vụ ({staffUsers.length})</option>
               <option value="tl">Trưởng nhóm ({roleCounts.tl || 0})</option>
-              <option value="tt">Tổ trưởng ({roleCounts.tt || 0})</option>
               <option value="nv">Nhân viên ({roleCounts.nv || 0})</option>
             </select>
           </div>
@@ -676,7 +669,7 @@ export const UserManagement: React.FC = () => {
                 cursor: 'pointer',
               }}
             >
-              <option value="all">Tất cả vai trò ({normalizedUsers.length})</option>
+              <option value="all">Tất cả vai trò ({staffUsers.length})</option>
               <option value="sale_congty">Sale Công ty (Ẩn hoa hồng)</option>
               <option value="sale_ctv">Sale CTV (Hiện hoa hồng)</option>
             </select>

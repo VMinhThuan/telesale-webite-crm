@@ -210,11 +210,24 @@ describe('Quản lý nhóm CTV', () => {
     expect(mockData.r2Store.groups.find((g) => g.id === 'g1')!.memberIds).toEqual(['1'])
   })
 
-  it('chức vụ khác Trưởng nhóm / Nhân viên: không cho gán nhóm', async () => {
+  it('danh sách nhân viên chỉ hiển thị phân quyền Nhân viên (nv) và Trưởng nhóm (tl)', async () => {
     renderPage()
     await flush()
-    fireEvent.click(screen.getByRole('button', { name: 'Chỉnh sửa Giám Đốc Em' }))
-    expect(screen.getByText(/Chỉ xếp nhóm cho nhân sự có phân quyền/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Lưu' })).toBeDisabled()
+    // Có: 2 trưởng nhóm (truong_nhom, tl) + 2 nhân viên (nhan_vien, nv)
+    expect(screen.getByRole('button', { name: 'Chỉnh sửa Trưởng Nhóm An' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Chỉnh sửa Trưởng Nhóm Bình' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Chỉnh sửa Nhân Viên Cúc' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Chỉnh sửa Nhân Viên Dũng' })).toBeInTheDocument()
+    // Không có: giám đốc (gd)
+    expect(screen.queryByRole('button', { name: 'Chỉnh sửa Giám Đốc Em' })).toBeNull()
+    // Số liệu và bộ lọc chức vụ chỉ tính nv + tl
+    expect(screen.getByRole('tab', { name: /Danh sách nhân viên/ })).toHaveTextContent('4')
+    const chucVu = screen.getByRole('option', { name: /Tất cả chức vụ \(4\)/ })
+    expect(chucVu).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Trưởng nhóm \(2\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Nhân viên \(2\)/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Giám đốc/ })).toBeNull()
+    expect(screen.queryByRole('option', { name: /Trưởng phòng/ })).toBeNull()
+    expect(screen.queryByRole('option', { name: /Tổ trưởng/ })).toBeNull()
   })
 })
