@@ -23,8 +23,16 @@ export interface LoginResponse {
 }
 
 // Xác định phân quyền người dùng theo đặc tả API 03 (admin, truong_nhom, nhan_vien)
+// Tài khoản được cấp quyền admin riêng (đầy đủ tính năng) theo id người dùng, tách theo từng ERP
+export const FORCED_ADMIN_USER_IDS: Record<ErpSource, ReadonlySet<string>> = {
+  locnuoc365: new Set(['207']),
+  zomzem: new Set(['1562']),
+}
+
 export function determinePhanQuyen(raw: any): 'admin' | 'truong_nhom' | 'nhan_vien' {
   if (!raw) return 'nhan_vien'
+  const uid = raw.id ?? raw.user_id ?? raw.userId
+  if (uid != null && FORCED_ADMIN_USER_IDS[getActiveErp()]?.has(String(uid))) return 'admin'
   if (raw.phan_quyen === 'admin' || raw.phan_quyen === 'truong_nhom' || raw.phan_quyen === 'nhan_vien') {
     return raw.phan_quyen
   }

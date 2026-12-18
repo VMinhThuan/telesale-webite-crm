@@ -2,6 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { telesaleConfigService } from '../services/telesaleConfig.service'
 import { BannerConfig, TelesaleScript } from '../types/telesaleConfig'
 import { notify } from '../utils/notify'
+import { getActiveErp } from '../services/apiClient'
+import { defaultScriptsFor } from '../services/telesaleConfig.service'
+import { useAuthStore } from '../store/useAuthStore'
 
 export const TELESALE_CONFIG_KEY = ['telesale', 'config'] as const
 
@@ -14,6 +17,22 @@ export function useTelesaleConfig() {
     queryFn: () => telesaleConfigService.getConfig(),
     staleTime: 1000 * 60 * 5, // 5 phút cache
   })
+}
+
+export const telesaleScriptsKey = (erp: string) => ['telesale', 'scripts', erp] as const
+
+/**
+ * Kịch bản tư vấn của ERP đang đăng nhập (mỗi ERP một bộ riêng)
+ */
+export function useTelesaleScripts() {
+  const storeErp = useAuthStore((s) => s.activeErp)
+  const erp = storeErp || getActiveErp()
+  const query = useQuery({
+    queryKey: telesaleScriptsKey(erp),
+    queryFn: () => telesaleConfigService.getScripts(erp),
+    staleTime: 1000 * 60 * 5,
+  })
+  return { ...query, erp, scripts: query.data ?? defaultScriptsFor(erp) }
 }
 
 /**
@@ -86,9 +105,10 @@ export function useSaveScriptMutation() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: (script: TelesaleScript) => telesaleConfigService.saveScript(script),
+    mutationFn: (script: TelesaleScript) =>
+      telesaleConfigService.saveScript(getActiveErp(), script),
     onSuccess: (saved) => {
-      queryClient.invalidateQueries({ queryKey: TELESALE_CONFIG_KEY })
+      queryClient.invalidateQueries({ queryKey: telesaleScriptsKey(getActiveErp()) })
       notify(`Đã lưu kịch bản "${saved.name}" thành công!`)
     },
     onError: (err: any) => {
@@ -104,9 +124,10 @@ export function useDeleteScriptMutation() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: (scriptId: string) => telesaleConfigService.deleteScript(scriptId),
+    mutationFn: (scriptId: string) =>
+      telesaleConfigService.deleteScript(getActiveErp(), scriptId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: TELESALE_CONFIG_KEY })
+      queryClient.invalidateQueries({ queryKey: telesaleScriptsKey(getActiveErp()) })
       notify('Đã xóa kịch bản thành công!')
     },
     onError: (err: any) => {

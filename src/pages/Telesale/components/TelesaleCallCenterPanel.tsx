@@ -22,8 +22,7 @@ import clsx from 'clsx'
 import { NextCustomerDto } from '../../../types/api'
 import { formatDuration } from '../../../utils/formatters'
 import { notify } from '../../../utils/notify'
-import { useTelesaleConfig } from '../../../hooks/useTelesaleConfig'
-import { defaultTelesaleConfig } from '../../../services/telesaleConfig.service'
+import { useTelesaleScripts } from '../../../hooks/useTelesaleConfig'
 import { ParsedCallTermination } from '../../../utils/sipCallParser'
 import { TelesaleScriptEditModal } from './TelesaleScriptEditModal'
 import { useAuthStore } from '../../../store/useAuthStore'
@@ -103,11 +102,7 @@ export const TelesaleCallCenterPanel: React.FC<TelesaleCallCenterPanelProps> = (
   const isAdmin = determinePhanQuyen(user) === 'admin'
 
   // Hook nạp kịch bản từ Cloudflare R2
-  const { data: config } = useTelesaleConfig()
-  const scripts =
-    config?.scripts && config.scripts.length > 0
-      ? config.scripts
-      : defaultTelesaleConfig.scripts
+  const { scripts } = useTelesaleScripts()
 
   const [activeScriptId, setActiveScriptId] = useState<string>('')
   const [isScriptDropdownOpen, setIsScriptDropdownOpen] = useState(false)

@@ -11,6 +11,7 @@ import {
   useSaveScriptMutation,
 } from '../../../hooks/useTelesaleConfig'
 import { notify } from '../../../utils/notify'
+import { getActiveErp } from '../../../services/apiClient'
 
 interface TelesaleScriptEditModalProps {
   scripts: TelesaleScript[]
@@ -54,7 +55,7 @@ export const TelesaleScriptEditModal: React.FC<TelesaleScriptEditModalProps> = (
     setName('Kịch bản mới')
     setTitle('Tiêu đề kịch bản tư vấn')
     setSteps([
-      'Em chào anh/chị, em là tư vấn viên từ Lọc Nước 365...',
+      `Em chào anh/chị, em là tư vấn viên từ ${getActiveErp() === 'zomzem' ? 'Zomzem' : 'Lọc Nước 365'}...`,
       'Dạ anh/chị cho em hỏi...',
     ])
   }

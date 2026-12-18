@@ -10,7 +10,33 @@ import {
   TelesaleConfigFile,
   TelesaleScript,
 } from '../types/telesaleConfig'
+import { ErpSource } from '../types/api'
 import { R2_CONFIG } from './trainingStorage.service'
+
+/** File kịch bản tư vấn riêng cho từng ERP (banner vẫn dùng chung telesale-config.json) */
+export const scriptsKeyFor = (erp: ErpSource) => `telesale-scripts/${erp}.json`
+
+/** Kịch bản mặc định khi ERP chưa có dữ liệu. locnuoc365 giữ kịch bản cũ, zomzem bắt đầu mới */
+export function defaultScriptsFor(erp: ErpSource): TelesaleScript[] {
+  if (erp === 'zomzem') {
+    return [
+      {
+        id: 'script-01',
+        name: 'Kịch bản mới',
+        title: 'Kịch bản tư vấn Zomzem',
+        steps: [
+          'Chưa có kịch bản cho Zomzem. Admin bấm biểu tượng bút chì để soạn kịch bản tư vấn.',
+        ],
+      },
+    ]
+  }
+  return defaultTelesaleConfig.scripts
+}
+
+function parseScripts(data: any): TelesaleScript[] | null {
+  const list = Array.isArray(data) ? data : data?.scripts
+  return Array.isArray(list) && list.length > 0 ? list : null
+}
 
 export const defaultTelesaleConfig: TelesaleConfigFile = {
   version: '1.0',
@@ -258,29 +284,77 @@ class TelesaleConfigService {
   }
 
   /**
-   * Cập nhật hoặc thêm mới một kịch bản
+   * Đọc kịch bản của một ERP (CDN). locnuoc365 chưa có file riêng thì dùng kịch bản cũ trong telesale-config.json.
    */
-  async saveScript(script: TelesaleScript): Promise<TelesaleScript> {
-    const currentConfig = await this.getLatestConfigFromStorage()
-    const index = currentConfig.scripts.findIndex((s) => s.id === script.id)
-
-    if (index >= 0) {
-      currentConfig.scripts[index] = script
-    } else {
-      currentConfig.scripts.push(script)
+  async getScripts(erp: ErpSource): Promise<TelesaleScript[]> {
+    try {
+      const publicBase = R2_CONFIG.publicUrl.replace(/\/$/, '')
+      const res = await fetch(`${publicBase}/${scriptsKeyFor(erp)}?t=${Date.now()}`, {
+        cache: 'no-store',
+      })
+      if (res.ok) {
+        const found = parseScripts(await res.json())
+        if (found) return found
+      }
+    } catch (err) {
+      console.warn('Chưa có file kịch bản riêng cho', erp, err)
     }
+    return this.legacyScripts(erp)
+  }
 
-    await this.saveConfig(currentConfig)
+  private async legacyScripts(erp: ErpSource): Promise<TelesaleScript[]> {
+    if (erp !== 'locnuoc365') return defaultScriptsFor(erp)
+    const cfg = await this.getConfig()
+    return cfg.scripts.length > 0 ? cfg.scripts : defaultScriptsFor(erp)
+  }
+
+  /** Đọc trực tiếp từ R2 (mới nhất, không qua CDN) trước khi ghi để tránh ghi đè */
+  async getLatestScriptsFromStorage(erp: ErpSource): Promise<TelesaleScript[]> {
+    try {
+      const res = await this.getS3Client().send(
+        new GetObjectCommand({ Bucket: R2_CONFIG.bucketName, Key: scriptsKeyFor(erp) }),
+      )
+      if (res.Body) {
+        const found = parseScripts(JSON.parse(await res.Body.transformToString()))
+        if (found) return found
+      }
+    } catch (err) {
+      console.warn('Chưa đọc được file kịch bản riêng, dùng dữ liệu gốc:', err)
+    }
+    return this.legacyScripts(erp)
+  }
+
+  private async writeScripts(erp: ErpSource, scripts: TelesaleScript[]): Promise<void> {
+    const body = JSON.stringify({ version: '1.0', updatedAt: new Date().toISOString(), scripts }, null, 2)
+    await this.getS3Client().send(
+      new PutObjectCommand({
+        Bucket: R2_CONFIG.bucketName,
+        Key: scriptsKeyFor(erp),
+        Body: new TextEncoder().encode(body),
+        ContentType: 'application/json',
+        CacheControl: 'no-cache',
+      }),
+    )
+  }
+
+  /**
+   * Cập nhật hoặc thêm mới một kịch bản của ERP
+   */
+  async saveScript(erp: ErpSource, script: TelesaleScript): Promise<TelesaleScript> {
+    const scripts = [...(await this.getLatestScriptsFromStorage(erp))]
+    const index = scripts.findIndex((s) => s.id === script.id)
+    if (index >= 0) scripts[index] = script
+    else scripts.push(script)
+    await this.writeScripts(erp, scripts)
     return script
   }
 
   /**
-   * Xóa một kịch bản theo ID
+   * Xóa một kịch bản của ERP theo ID
    */
-  async deleteScript(scriptId: string): Promise<void> {
-    const currentConfig = await this.getLatestConfigFromStorage()
-    currentConfig.scripts = currentConfig.scripts.filter((s) => s.id !== scriptId)
-    await this.saveConfig(currentConfig)
+  async deleteScript(erp: ErpSource, scriptId: string): Promise<void> {
+    const scripts = (await this.getLatestScriptsFromStorage(erp)).filter((s) => s.id !== scriptId)
+    await this.writeScripts(erp, scripts)
   }
 }
 
