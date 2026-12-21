@@ -129,16 +129,24 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
     return POSTPONE_REASONS.map((r) => ({ value: r, label: r }))
   }, [])
 
-  // Tạo danh sách tab ngày hẹn động dựa trên thời gian thực tế
+  // Ngày hiện tại, tự chuyển sang ngày mới khi qua 0h (kể cả khi trang mở xuyên đêm)
+  const [todayKey, setTodayKey] = useState(() => dayjs().format('YYYY-MM-DD'))
+  useEffect(() => {
+    const msToMidnight = dayjs().add(1, 'day').startOf('day').diff(dayjs()) + 1000
+    const timer = window.setTimeout(() => setTodayKey(dayjs().format('YYYY-MM-DD')), msToMidnight)
+    return () => window.clearTimeout(timer)
+  }, [todayKey])
+
+  // Tab ngày hẹn: Tất cả (cả tháng) · Hôm nay · Ngày mai · Ngày khác. Qua ngày mới các ngày tự dịch tiếp, không còn ngày cũ
   const dateTabs = useMemo(() => {
-    const today = dayjs()
+    const today = dayjs(todayKey)
     return [
       { id: 'all', label: 'Tất cả' },
       { id: today.format('YYYY-MM-DD'), label: `Hôm nay · ${today.format('DD/MM')}` },
       { id: today.add(1, 'day').format('YYYY-MM-DD'), label: `Ngày mai · ${today.add(1, 'day').format('DD/MM')}` },
-      { id: today.add(2, 'day').format('YYYY-MM-DD'), label: `${today.add(2, 'day').format('DD/MM')}` },
+      { id: today.add(2, 'day').format('YYYY-MM-DD'), label: `Ngày khác · ${today.add(2, 'day').format('DD/MM')}` },
     ]
-  }, [])
+  }, [todayKey])
 
   // Trích xuất danh sách các chi nhánh khả dụng từ chiến dịch, fallback theo chi nhánh của nhân viên
   const { data: campaignsData } = useCampaigns()
@@ -198,7 +206,9 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
   }, [campaignsData, userBranchId, activeErp])
 
   // Bộ lọc tìm kiếm
-  const [activeDateTab, setActiveDateTab] = useState<string>('all')
+  const [pickedDateTab, setActiveDateTab] = useState<string>('all')
+  // Nếu tab đang chọn là ngày cũ (đã qua 0h) thì tự về "Tất cả"
+  const activeDateTab = dateTabs.some((t) => t.id === pickedDateTab) ? pickedDateTab : 'all'
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [selectedBranchId, setSelectedBranchId] = useState<number | undefined>(undefined)
   const [selectedBranchKey, setSelectedBranchKey] = useState<string | undefined>(undefined)
@@ -295,6 +305,10 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
     if (activeDateTab !== 'all') {
       params.from_date = activeDateTab
       params.to_date = activeDateTab
+    } else {
+      // API 11b mặc định chỉ trả đơn HÔM NAY nếu không gửi khoảng ngày → tab "Tất cả" gửi cả tháng hiện tại
+      params.from_date = dayjs(todayKey).startOf('month').format('YYYY-MM-DD')
+      params.to_date = dayjs(todayKey).endOf('month').format('YYYY-MM-DD')
     }
     if (statusFilter !== 'all') {
       params.status = statusFilter
@@ -303,7 +317,7 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
       params.branch_id = selectedBranchId
     }
     return params
-  }, [toPagePageSize, debouncedQuery, activeDateTab, statusFilter, selectedBranchId])
+  }, [toPagePageSize, debouncedQuery, activeDateTab, statusFilter, selectedBranchId, todayKey])
 
   // Khởi tạo Query Client phục vụ chiến lược Prefetching tức thì
   const queryClient = useQueryClient()
