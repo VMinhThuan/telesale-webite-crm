@@ -6,6 +6,8 @@ import telesaleService, {
 import { AttendanceDto, ErpSource, SaveCallResultPayload } from '../types/api'
 import { queryKeys } from '../constants/queryKeys'
 import { notify } from '../utils/notify'
+import { fetchOrdersForDashboardScope } from './useOrders'
+import { completedByDate } from '../utils/orderStats'
 import dayjs from '../lib/dayjs'
 import {
   DashboardScope,
@@ -187,11 +189,23 @@ export function useLast7DaysDailyResults(scope: DashboardScope = { mode: 'self' 
         }),
       )
 
+      // Đơn phát sinh mỗi ngày = số đơn hoàn thành (status hoan_thanh) theo ngày hẹn, tính từ danh sách đơn API 11b
+      let completedPerDay = new Map<string, number>()
+      try {
+        const orders = await fetchOrdersForDashboardScope(
+          { from_date: dates[0], to_date: dates[dates.length - 1] },
+          scope,
+        )
+        completedPerDay = completedByDate(orders)
+      } catch (err) {
+        console.warn('Không tải được danh sách đơn để tính đơn phát sinh 7 ngày:', err)
+      }
+
       return dates.map((dateStr, idx) => {
         const itemResult = results[idx]
         const data = itemResult.status === 'fulfilled' ? itemResult.value : null
 
-        const donPhatSinh = data?.don_phat_sinh ?? data?.tong_da_chot ?? 0
+        const donPhatSinh = completedPerDay.get(dateStr) ?? 0
         const commission = calculateCommission(donPhatSinh)
         const unitPrice = donPhatSinh > 100 ? 100000 : 75000
         const d = dayjs(dateStr)

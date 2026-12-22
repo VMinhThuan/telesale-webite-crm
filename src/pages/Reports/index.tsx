@@ -24,7 +24,8 @@ import {
   useCampaigns,
   useDailyResultsList,
 } from '../../hooks/useTelesale'
-import { useOrdersList } from '../../hooks/useOrders'
+import { useAllOrdersInRange, useOrdersList } from '../../hooks/useOrders'
+import { completedByUser } from '../../utils/orderStats'
 import { formatVND } from '../../utils/formatters'
 import { notify } from '../../utils/notify'
 import { useAuthStore } from '../../store/useAuthStore'
@@ -43,6 +44,10 @@ export const Reports: React.FC = () => {
     return <Navigate to="/" replace />
   }
 
+  return <ReportsContent />
+}
+
+const ReportsContent: React.FC = () => {
   // 1. Quản lý trạng thái bộ lọc khoảng ngày (Từ ngày ... đến ngày)
   const [datePreset, setDatePreset] = useState<DatePreset>('7days')
   const [fromDate, setFromDate] = useState(() => dayjs().subtract(6, 'day').format('YYYY-MM-DD'))
@@ -150,6 +155,14 @@ export const Reports: React.FC = () => {
     user_id: queryUserId,
   })
 
+  // Đơn phát sinh = số đơn có status hoan_thanh, app tự tính từ danh sách đơn (API 11b) và gom theo nhân viên chốt đơn
+  const { data: rangeOrders } = useAllOrdersInRange({
+    from_date: fromDate,
+    to_date: toDate,
+    user_id: queryUserId,
+  })
+  const completedPerUser = useMemo(() => completedByUser(rangeOrders || []), [rangeOrders])
+
   // 4. Tải đơn hàng 3 ngày tới để thống kê lịch hẹn (API 11b: POST /api/telesale/orders)
   const upcomingStartDate = dayjs().format('YYYY-MM-DD')
   const upcomingEndDate = dayjs().add(2, 'day').format('YYYY-MM-DD')
@@ -193,7 +206,7 @@ export const Reports: React.FC = () => {
   const totals = useMemo(() => {
     return filteredResults.reduce(
       (acc, cur) => {
-        const donPhatSinh = cur.don_phat_sinh ?? cur.tong_da_chot ?? 0
+        const donPhatSinh = completedPerUser.get(String(cur.user_id)) ?? 0
         const hoaHong = calculateCommission(donPhatSinh)
         return {
           hours: acc.hours + Math.round((cur.tong_tg_dam_thoai || 0) / 60),
@@ -208,7 +221,7 @@ export const Reports: React.FC = () => {
       },
       { hours: 0, calls: 0, connected: 0, leads: 0, closed: 0, commission: 0, confirmed: 0, returned: 0 },
     )
-  }, [filteredResults])
+  }, [filteredResults, completedPerUser])
 
   // Thống kê lịch hẹn 3 ngày tới từ danh sách đơn hàng thật
   const upcomingAppointments = useMemo(() => {
@@ -299,7 +312,7 @@ export const Reports: React.FC = () => {
           const calls = p.tong_total_call || 0
           const connected = p.tong_call_answer || 0
           const leads = (p.tong_giu_lai_cs || 0) + (p.tong_hen_goi_lai || 0)
-          const closed = p.don_phat_sinh ?? p.tong_da_chot ?? 0
+          const closed = completedPerUser.get(String(p.user_id)) ?? 0
           const commission = calculateCommission(closed)
           const confirmed = p.tong_don_da_xac_nhan || 0
           const returned = p.tong_don_tra_ve || 0
@@ -654,7 +667,7 @@ export const Reports: React.FC = () => {
                   const calls = person.tong_total_call || 0
                   const connected = person.tong_call_answer || 0
                   const leads = (person.tong_giu_lai_cs || 0) + (person.tong_hen_goi_lai || 0)
-                  const closed = person.don_phat_sinh ?? person.tong_da_chot ?? 0
+                  const closed = completedPerUser.get(String(person.user_id)) ?? 0
                   const commission = calculateCommission(closed)
                   const confirmed = person.tong_don_da_xac_nhan || 0
                   const returned = person.tong_don_tra_ve || 0

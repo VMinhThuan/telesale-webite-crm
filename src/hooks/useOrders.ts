@@ -9,6 +9,8 @@ import { ApiPaginatedResult, ErpSource, OrderDto } from '../types/api'
 import { queryKeys } from '../constants/queryKeys'
 import { customerScopeKey, mergeOrderPages, UserScope } from '../utils/customerScope'
 import { notify } from '../utils/notify'
+import { DashboardScope } from '../utils/dashboardScope'
+import { countCompletedOrders } from '../utils/orderStats'
 
 // Giữ lại alias query key để đảm bảo tương thích ngược 100% với các component cũ
 export const ORDERS_LIST_QUERY_KEY = queryKeys.orders.lists()
@@ -320,5 +322,46 @@ export function useAddOrderCommentMutation() {
     onError: (err: any) => {
       notify(err.message || 'Lỗi khi thêm ghi chú. Vui lòng thử lại.')
     },
+  })
+}
+
+/**
+ * Tải đơn (API 11b) theo phạm vi Tổng quan để app tự thống kê "Đơn phát sinh".
+ * self/sum: không gửi user_id (ERP tự giới hạn theo quyền), sum lọc tiếp theo nhân viên chốt đơn.
+ */
+export async function fetchOrdersForDashboardScope(
+  range: { from_date: string; to_date: string },
+  scope: DashboardScope,
+): Promise<OrderDto[]> {
+  const orders = await orderService.getAllOrdersInRange({
+    ...range,
+    user_id: scope.mode === 'user' ? scope.userId : undefined,
+  })
+  if (scope.mode === 'sum' && scope.allowedIds) {
+    const allowed = new Set(scope.allowedIds.map(String))
+    return orders.filter((o) => allowed.has(String(o.nvkd_id)))
+  }
+  return orders
+}
+
+/** Đơn phát sinh (= đơn có status hoan_thanh) của Tổng quan theo khoảng ngày + phạm vi xem */
+export function useCompletedOrderCount(
+  range: { from_date: string; to_date: string },
+  scope: DashboardScope,
+) {
+  return useQuery({
+    queryKey: [...queryKeys.orders.lists(), 'completed-count', range, scope],
+    queryFn: async () => countCompletedOrders(await fetchOrdersForDashboardScope(range, scope)),
+    staleTime: 1000 * 60 * 2,
+    retry: (count, err: any) => (err?.response?.status === 403 ? false : count < 1),
+  })
+}
+
+/** Toàn bộ đơn trong khoảng ngày (dùng cho Báo cáo: gom theo nhân viên) */
+export function useAllOrdersInRange(range: { from_date: string; to_date: string; user_id?: number }) {
+  return useQuery({
+    queryKey: [...queryKeys.orders.lists(), 'all-in-range', range],
+    queryFn: () => orderService.getAllOrdersInRange(range),
+    staleTime: 1000 * 60 * 2,
   })
 }

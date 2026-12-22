@@ -34,6 +34,7 @@ import {
   isTerminatedOrderStatus,
 } from '../../utils/formatters'
 import dayjs from '../../lib/dayjs'
+import { useCompletedOrderCount } from '../../hooks/useOrders'
 import { Commission7DaysChart } from './components/Commission7DaysChart'
 import { useCanViewCommission } from '../../hooks/useUserRoleConfig'
 
@@ -548,9 +549,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ period: _period }) => {
     (dailyResults?.tong_giu_lai_cs || 0) + (dailyResults?.tong_hen_goi_lai || 0)
   const talkTimeMins = dailyResults?.tong_tg_dam_thoai ?? 0
 
-  // Đơn phát sinh theo yêu cầu nghiệp vụ:
-  // Fallback: dailyResults?.don_phat_sinh ?? dailyResults?.tong_da_chot ?? 0
-  const donPhatSinh = dailyResults?.don_phat_sinh ?? dailyResults?.tong_da_chot ?? 0
+  // Đơn phát sinh = số đơn có status hoan_thanh, app tự tính từ danh sách đơn (API 11b) theo ngày hẹn
+  const { data: completedOrderCount } = useCompletedOrderCount(scopedRange, scope)
+  const donPhatSinh = completedOrderCount ?? 0
 
   // Hoa hồng tính theo công thức:
   // don_phat_sinh * 75.000đ (nếu don_phat_sinh > 100 thì don_phat_sinh * 100.000đ)
