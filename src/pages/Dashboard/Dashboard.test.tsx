@@ -36,7 +36,15 @@ vi.mock('../../hooks/useAuth', () => {
 vi.mock('../../hooks/useUserGroups', () => ({
   useUserGroups: () => ({ groups: mocks.groups }),
 }))
-vi.mock('../../hooks/useOrders', () => ({ useOrdersList: () => ({ data: { items: [] } }) }))
+vi.mock('../../hooks/useOrders', () => {
+  const empty = { data: { items: [] } }
+  const count = { data: 0 }
+  return {
+    useOrdersList: () => empty,
+    useCompletedOrderCount: () => count,
+    fetchOrdersForDashboardScope: async () => [],
+  }
+})
 vi.mock('../../hooks/useCustomers', () => ({ useCustomersList: () => ({ data: { items: [] } }) }))
 vi.mock('../../hooks/useUserRoleConfig', () => ({ useCanViewCommission: () => false }))
 vi.mock('../../utils/notify', () => ({ notify: vi.fn() }))

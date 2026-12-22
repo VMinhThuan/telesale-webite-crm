@@ -89,6 +89,33 @@ export const orderService = {
   },
 
   /**
+   * Tải TOÀN BỘ đơn trong khoảng ngày hẹn (tự lặp trang, mỗi lần tối đa 1000 dòng) để app tự thống kê
+   */
+  async getAllOrdersInRange(range: {
+    from_date: string
+    to_date: string
+    user_id?: number
+  }): Promise<OrderDto[]> {
+    const PAGE = 1000
+    const MAX_PAGES = 20
+    const all: OrderDto[] = []
+    const activeErp = getActiveErp()
+    for (let i = 0; i < MAX_PAGES; i++) {
+      const payload: Record<string, any> = {
+        start: i * PAGE,
+        length: PAGE,
+        from_date: range.from_date,
+        to_date: range.to_date,
+      }
+      if (range.user_id) payload.user_id = range.user_id
+      const res = await this._fetchOrdersSingle(apiClient, payload, activeErp)
+      all.push(...res.items)
+      if (res.items.length < PAGE || all.length >= res.total) break
+    }
+    return all
+  },
+
+  /**
    * Lấy danh sách slot hẹn theo chi nhánh và khoảng ngày từ ERP đang đăng nhập
    */
   async getBranchSlots(
