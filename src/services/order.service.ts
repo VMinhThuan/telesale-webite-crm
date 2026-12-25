@@ -1,5 +1,11 @@
 import { API_ENDPOINTS } from '../constants/apiEndpoints'
-import { ApiPaginatedResult, BranchSlotDto, ErpSource, OrderDto } from '../types/api'
+import {
+  ApiPaginatedResult,
+  BranchSlotDto,
+  ErpSource,
+  OrderDto,
+  OrderLuiHuyLogDto,
+} from '../types/api'
 import apiClient, { getActiveErp, getApiClient } from './apiClient'
 
 export interface OrderQueryParams {
@@ -95,6 +101,8 @@ export const orderService = {
     from_date: string
     to_date: string
     user_id?: number
+    branch_id?: number
+    search?: string
   }): Promise<OrderDto[]> {
     const PAGE = 1000
     const MAX_PAGES = 20
@@ -108,9 +116,36 @@ export const orderService = {
         to_date: range.to_date,
       }
       if (range.user_id) payload.user_id = range.user_id
+      if (range.branch_id !== undefined) payload.branch_id = range.branch_id
+      if (range.search) payload.search = range.search
       const res = await this._fetchOrdersSingle(apiClient, payload, activeErp)
       all.push(...res.items)
       if (res.items.length < PAGE || all.length >= res.total) break
+    }
+    return all
+  },
+
+  /**
+   * Nhật ký lùi / hủy / trả về kèm lý do (API 11c), tự lặp trang trong khoảng ngày (tối đa 31 ngày)
+   */
+  async getLuiHuyLogs(
+    range: { from_date: string; to_date: string },
+    source_erp?: ErpSource,
+  ): Promise<OrderLuiHuyLogDto[]> {
+    const PAGE = 1000
+    const MAX_PAGES = 20
+    const client = getApiClient(source_erp || getActiveErp())
+    const all: OrderLuiHuyLogDto[] = []
+    for (let i = 0; i < MAX_PAGES; i++) {
+      const response = await client.post<any, any>(API_ENDPOINTS.ORDER_LOGS_LUI_HUY, {
+        ...range,
+        start: i * PAGE,
+        length: PAGE,
+      })
+      const res = response?.result || response
+      const items: OrderLuiHuyLogDto[] = res?.items || []
+      all.push(...items)
+      if (items.length < PAGE || all.length >= (res?.total ?? 0)) break
     }
     return all
   },

@@ -11,6 +11,8 @@ import { customerScopeKey, mergeOrderPages, UserScope } from '../utils/customerS
 import { notify } from '../utils/notify'
 import { DashboardScope } from '../utils/dashboardScope'
 import { countCompletedOrders } from '../utils/orderStats'
+import { ordersToCreatedLeads } from '../utils/orderLeads'
+import { orderLogRange } from '../utils/orderReason'
 
 // Giữ lại alias query key để đảm bảo tương thích ngược 100% với các component cũ
 export const ORDERS_LIST_QUERY_KEY = queryKeys.orders.lists()
@@ -363,5 +365,56 @@ export function useAllOrdersInRange(range: { from_date: string; to_date: string;
     queryKey: [...queryKeys.orders.lists(), 'all-in-range', range],
     queryFn: () => orderService.getAllOrdersInRange(range),
     staleTime: 1000 * 60 * 2,
+  })
+}
+
+export interface OrderCreatedLeadsParams {
+  from_date: string
+  to_date: string
+  branch_id?: number
+  search?: string
+}
+
+/** Tải mọi đơn trong khoảng ngày theo phạm vi nhân sự (trưởng nhóm: gọi từng thành viên rồi gộp) */
+async function fetchAllOrdersForScope(
+  params: OrderCreatedLeadsParams,
+  scope: UserScope,
+): Promise<OrderDto[]> {
+  if (scope.mode === 'all') return orderService.getAllOrdersInRange(params)
+  if (scope.mode === 'user') {
+    return orderService.getAllOrdersInRange({ ...params, user_id: scope.userId })
+  }
+  const results = await Promise.allSettled(
+    scope.userIds.map((user_id) => orderService.getAllOrdersInRange({ ...params, user_id })),
+  )
+  const ok = results.filter((r): r is PromiseFulfilledResult<OrderDto[]> => r.status === 'fulfilled')
+  if (ok.length === 0 && results.length > 0) throw (results[0] as PromiseRejectedResult).reason
+  return ok.flatMap((r) => r.value)
+}
+
+/**
+ * Khách cho cột "Đã tạo đơn" (Khách tiềm năng). API 19a không trả care_status = closed
+ * nên lấy theo customer_id của đơn hàng (API 11b), trừ đơn hoàn thành.
+ */
+export function useOrderCreatedLeads(params: OrderCreatedLeadsParams, scope: UserScope) {
+  return useQuery({
+    queryKey: [...queryKeys.orders.lists(), 'created-leads', params, customerScopeKey(scope)],
+    queryFn: async () =>
+      ordersToCreatedLeads(await fetchAllOrdersForScope(params, scope), params.branch_id),
+    placeholderData: keepPreviousData,
+    staleTime: 1000 * 60 * 2,
+    retry: (count, err: any) => (err?.response?.status === 403 ? false : count < 1),
+  })
+}
+
+/** Nhật ký lùi / hủy / trả về (API 11c) quanh ngày hẹn của đơn, dùng để hiện lý do */
+export function useOrderLuiHuyLogs(order: OrderDto, enabled: boolean) {
+  const range = orderLogRange(order)
+  return useQuery({
+    queryKey: [...queryKeys.orders.lists(), 'lui-huy-logs', range, order.source_erp],
+    queryFn: () => orderService.getLuiHuyLogs(range, order.source_erp),
+    enabled,
+    staleTime: 1000 * 60 * 2,
+    retry: (count, err: any) => (err?.response?.status === 403 ? false : count < 1),
   })
 }
