@@ -13,11 +13,16 @@ const mocks = vi.hoisted(() => ({
   ],
   groups: [] as any[],
   getCustomers: vi.fn(),
+  getAllOrdersInRange: vi.fn(),
 }))
 
 vi.mock('../../services/customer.service', () => {
   const svc = { getCustomers: mocks.getCustomers }
   return { default: svc, customerService: svc }
+})
+vi.mock('../../services/order.service', () => {
+  const svc = { getAllOrdersInRange: mocks.getAllOrdersInRange, getBranchSlots: async () => [] }
+  return { default: svc, orderService: svc }
 })
 vi.mock('../../hooks/useAuth', () => {
   const result = { data: mocks.users, isLoading: false }
@@ -71,6 +76,7 @@ describe('Khách tiềm năng: lọc theo nhân sự', () => {
     vi.clearAllMocks()
     mocks.groups.length = 0
     mocks.getCustomers.mockResolvedValue({ items: [], total: 0 })
+    mocks.getAllOrdersInRange.mockResolvedValue([])
   })
 
   it('nhân viên thường: không có bộ lọc, không gửi user_id', async () => {
@@ -122,6 +128,34 @@ describe('Khách tiềm năng: lọc theo nhân sự', () => {
     renderLeads()
     await flush()
     expect(userIdsCalled()).toEqual(new Set([1]))
+  })
+
+  it('cột Đã tạo đơn lấy khách từ đơn hàng trong tháng, bỏ đơn hoan_thanh', async () => {
+    setUser('admin', 999)
+    const base = { sdt_masked: '03******42', ngay_hen_khach: '2026-12-24', gio_hen_khach: '19:30', source_erp: 'locnuoc365' }
+    mocks.getAllOrdersInRange.mockResolvedValue([
+      { ...base, order_id: 1, ord_code: 'DON1', customer_id: 101, ten_khach_hang: 'Khách Đang Xử Lý', status: 'cho_xac_nhan' },
+      { ...base, order_id: 2, ord_code: 'DON2', customer_id: 102, ten_khach_hang: 'Khách Xong', status: 'hoan_thanh' },
+    ])
+    renderLeads()
+    await flush()
+    expect(screen.getByText('Khách Đang Xử Lý')).toBeInTheDocument()
+    expect(screen.getByText('DON1')).toBeInTheDocument()
+    expect(screen.queryByText('Khách Xong')).toBeNull()
+    const [range] = mocks.getAllOrdersInRange.mock.calls[0]
+    expect(range.from_date).toMatch(/-01$/)
+    expect(range.to_date.slice(0, 7)).toBe(range.from_date.slice(0, 7))
+  })
+
+  it('cột Đã tạo đơn: trưởng nhóm chỉ tải đơn của thành viên trong nhóm', async () => {
+    setUser('truong_nhom', 1)
+    mocks.groups.push({
+      id: 'g1', name: 'Nhóm A', type: 'ctv', source_erp: 'locnuoc365',
+      leaderIds: ['1'], memberIds: ['11', '12'], createdAt: '', updatedAt: '',
+    })
+    renderLeads()
+    await flush()
+    expect(new Set(mocks.getAllOrdersInRange.mock.calls.map(([p]) => p.user_id))).toEqual(new Set([11, 12]))
   })
 
   it('ERP trả 403: hiện cảnh báo ngoài phạm vi', async () => {

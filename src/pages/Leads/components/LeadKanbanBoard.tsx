@@ -744,7 +744,7 @@ export const LeadKanbanBoard: React.FC<LeadKanbanBoardProps> = ({
                             whiteSpace: 'nowrap',
                           }}
                         >
-                          {lead.customer_code || `#${lead.customer_id}`}
+                          {lead.customer_code || lead.ord_code || `#${lead.customer_id}`}
                         </span>
                         <span style={{ color: '#8091aa', fontSize: '10px', flexShrink: 0 }}>
                           {lead.phone_masked}

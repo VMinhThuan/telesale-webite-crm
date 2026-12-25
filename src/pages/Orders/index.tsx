@@ -17,6 +17,7 @@ import {
   MapPin,
   MoreHorizontal,
   Phone,
+  RotateCcw,
   Save,
   Search,
   ShoppingCart,
@@ -28,6 +29,8 @@ import {
 import clsx from 'clsx'
 import { useQueryClient } from '@tanstack/react-query'
 import { EmployeeFilter } from '../../components/common/EmployeeFilter'
+import { OrderRebookModal } from './components/OrderRebookModal'
+import { OrderReasonBox } from './components/OrderReasonBox'
 import { useEmployeeFilter } from '../../hooks/useEmployeeFilter'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { ErrorState } from '../../components/ui/ErrorState'
@@ -398,6 +401,17 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
     if (Array.isArray((rawBranchSlots as any)?.items)) return (rawBranchSlots as any).items
     return []
   }, [rawBranchSlots])
+
+  // Form "Lên lại đơn hàng" (tạo đơn mới cho khách của đơn đang chọn)
+  const [isRebookOpen, setIsRebookOpen] = useState(false)
+  const handleOpenRebook = () => {
+    if (!activeOrder) return
+    if (!activeOrder.customer_id) {
+      notify('Thiếu customer_id - chưa lên đơn được')
+      return
+    }
+    setIsRebookOpen(true)
+  }
 
   // Các mutations nghiệp vụ đơn hàng
   const confirmOrderMutation = useConfirmOrderMutation()
@@ -1063,6 +1077,9 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
                   </span>
                 </div>
 
+                {/* Lý do trả về / hủy (API 11c) */}
+                <OrderReasonBox order={activeOrder} />
+
                 {/* Nút Xác nhận lịch hẹn (Phương án 1: Ẩn đi khi đơn đã ở trạng thái Đã xác nhận hoặc Đã kết thúc) */}
                 {!isConfirmedOrderStatus(activeOrder) &&
                   !isTerminatedOrderStatus(activeOrder.status, activeOrder.trang_thai) && (
@@ -1117,16 +1134,39 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
                 />
               </section>
 
-              {/* Panel Điều chỉnh lịch hẹn - Chỉ hiển thị và thao tác với Trưởng nhóm và Admin */}
-              {canAdjustAppointment && (
-                <section className="call-panel care-form">
+              {/* Panel Điều chỉnh: nút "Lên lại đơn hàng" cho mọi nhân viên; phần điều chỉnh lịch hẹn chỉ Trưởng nhóm và Admin */}
+              <section className="call-panel care-form">
                 <div className="call-panel-heading">
                   <div>
-                    <p className="eyebrow">ĐIỀU CHỈNH</p>
-                    <h2>Điều chỉnh lịch hẹn</h2>
+                    <p className="eyebrow">{canAdjustAppointment ? 'ĐIỀU CHỈNH' : 'ĐƠN HÀNG'}</p>
+                    <h2>{canAdjustAppointment ? 'Điều chỉnh lịch hẹn' : 'Thao tác đơn hàng'}</h2>
                   </div>
+                  <button
+                    type="button"
+                    className="rebook-order-button"
+                    onClick={handleOpenRebook}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      height: '34px',
+                      padding: '0 12px',
+                      border: '1px solid #bfdbfe',
+                      borderRadius: '8px',
+                      background: '#eff6ff',
+                      color: '#1d4ed8',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <RotateCcw size={15} /> Lên lại đơn hàng
+                  </button>
                 </div>
 
+                {canAdjustAppointment && (
+                <>
                 <div className="appointment-fields">
                   <label>
                     Ngày hẹn
@@ -1218,8 +1258,9 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
                 >
                   <Undo2 size={18} /> Đơn trả về / Hủy / Lùi
                 </button>
+                </>
+                )}
               </section>
-              )}
             </>
           ) : (
             <section className="call-panel" style={{ padding: '30px 20px', textAlign: 'center' }}>
@@ -1231,6 +1272,15 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
           )}
         </aside>
       </div>
+
+      {isRebookOpen && activeOrder && (
+        <OrderRebookModal
+          order={activeOrder}
+          branches={availableBranches}
+          fallbackErp={activeErp}
+          onClose={() => setIsRebookOpen(false)}
+        />
+      )}
 
       {/* Modal Trả về / Lùi / Hủy đơn hàng - Chỉ Trưởng nhóm và Admin */}
       {canAdjustAppointment && isLuiHuyModalOpen && activeOrder && (

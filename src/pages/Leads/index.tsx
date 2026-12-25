@@ -17,6 +17,7 @@ import {
   useSaveCareLogMutation,
   useScopedCustomersList,
 } from '../../hooks/useCustomers'
+import { useOrderCreatedLeads } from '../../hooks/useOrders'
 import { useEmployeeFilter } from '../../hooks/useEmployeeFilter'
 import { EmployeeFilter } from '../../components/common/EmployeeFilter'
 import { CustomerScope } from '../../utils/customerScope'
@@ -227,16 +228,16 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
     care_status: 'scheduled',
     page_size: columnLimits.scheduled || INITIAL_COLUMN_PAGE_SIZE,
   }, customerScope)
-  // Khách đã tạo đơn có thể đã đổi customer_status khỏi 'potential' trên ERP -> lọc trực tiếp theo care_status: 'closed'
-  const closedQuery = useScopedCustomersList({
+  const todayStr = useMemo(() => dayjs().format('YYYY-MM-DD'), [])
+  // API 19a không trả khách có care_status 'closed' -> cột "Đã tạo đơn" lấy khách theo customer_id của đơn hàng
+  // trong tháng (cùng khoảng ngày với tab "Tất cả" của trang Đơn hàng), trừ đơn hoan_thanh
+  const closedQuery = useOrderCreatedLeads({
+    from_date: dayjs(todayStr).startOf('month').format('YYYY-MM-DD'),
+    to_date: dayjs(todayStr).endOf('month').format('YYYY-MM-DD'),
     branch_id: selectedBranchId,
     search: debouncedSearch.trim() || undefined,
-    page: 1,
-    care_status: 'closed',
-    page_size: columnLimits.closed || INITIAL_COLUMN_PAGE_SIZE,
   }, customerScope)
 
-  const todayStr = useMemo(() => dayjs().format('YYYY-MM-DD'), [])
   const todayQuery = useScopedCustomersList({
     ...baseFilter,
     next_care_date: todayStr,
@@ -305,17 +306,20 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
         isLoading: scheduledQuery.isLoading,
       },
       closed: {
-        items: closedQuery.data?.items || [],
-        total: closedQuery.data?.total || 0,
+        items: closedQuery.data || [],
+        total: closedQuery.data?.length || 0,
         isLoading: closedQuery.isLoading,
       },
     }
 
     // Gộp dữ liệu ERP mới nhất vào map theo customer_id để enrich thẻ trong cột tùy chỉnh nếu đã tải
     const freshLeadById = new Map<number, CustomerDto>()
-    Object.values(erpQueriesByCol).forEach((q) => {
+    Object.entries(erpQueriesByCol).forEach(([colId, q]) => {
+      // Thẻ "Đã tạo đơn" dựng từ đơn hàng, thiếu thông tin khách nên không dùng để enrich
+      if (colId === 'closed') return
       q.items.forEach((lead) => freshLeadById.set(lead.customer_id, lead))
     })
+    const orderCustomerIds = new Set((closedQuery.data || []).map((lead) => lead.customer_id))
     ;(todayQuery.data?.items || []).forEach((lead) => freshLeadById.set(lead.customer_id, lead))
 
     kanbanColumns.forEach((col) => {
@@ -325,7 +329,11 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
           const k = getKanbanAssignmentKey(lead.customer_id, lead.source_erp || activeErp)
           return !overriddenCustomerKeys.has(k)
         })
-        itemsMap[col.id] = filtered
+        // Cột "Đã tạo đơn" đã tải đủ đơn trong tháng -> chỉ cắt số thẻ hiển thị
+        itemsMap[col.id] =
+          col.id === 'closed'
+            ? filtered.slice(0, columnLimits.closed || INITIAL_COLUMN_PAGE_SIZE)
+            : filtered
         const removedCount = src.items.length - filtered.length
         totalMap[col.id] = Math.max(src.total - removedCount, filtered.length)
         loadingMap[col.id] = src.isLoading
@@ -333,7 +341,12 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
         // Cột tạo thêm bởi Admin: nạp từ assignments R2, enrich bằng bản mới nhất từ ERP nếu có
         const assignedLeads = activeErpCustomAssignments
           .filter((a) => a.column_id === col.id)
-          .filter((a) => !restrictAssignments || freshLeadById.has(a.customer_id))
+          .filter(
+            (a) =>
+              !restrictAssignments ||
+              freshLeadById.has(a.customer_id) ||
+              orderCustomerIds.has(a.customer_id),
+          )
           .sort(
             (a, b) =>
               new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime(),
@@ -375,6 +388,7 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
     activeErpCustomAssignments,
     activeErp,
     restrictAssignments,
+    columnLimits.closed,
   ])
 
   // Danh sách cho chế độ "Việc hôm nay" (gom khách có lịch hôm nay + khách quá hạn từ các cột đang mở)

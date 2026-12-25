@@ -97,6 +97,8 @@ export interface CustomerImageDto {
 export interface CustomerDto {
   customer_id: number
   customer_code: string
+  /** Mã đơn, chỉ có ở thẻ khách dựng từ đơn hàng (cột "Đã tạo đơn") */
+  ord_code?: string
   customer_name: string
   phone_masked: string
   district?: string
