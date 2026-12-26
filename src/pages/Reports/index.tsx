@@ -24,8 +24,11 @@ import {
   useCampaigns,
   useDailyResultsList,
 } from '../../hooks/useTelesale'
-import { useAllOrdersInRange, useOrdersList } from '../../hooks/useOrders'
+import { useAllOrdersInRange } from '../../hooks/useOrders'
+import { EmployeeFilter, type EmployeeOption } from '../../components/common/EmployeeFilter'
+import { useEmployeeFilter } from '../../hooks/useEmployeeFilter'
 import { completedByUser } from '../../utils/orderStats'
+import { LEADER_CODE, normalizeErpUser } from '../../utils/normalizeErpUser'
 import { formatVND } from '../../utils/formatters'
 import { notify } from '../../utils/notify'
 import { useAuthStore } from '../../store/useAuthStore'
@@ -61,8 +64,21 @@ const ReportsContent: React.FC = () => {
   // Tải danh mục chi nhánh từ danh sách Chiến dịch (useCampaigns)
   const { data: campaignsData } = useCampaigns()
 
-  // Tải danh sách nhân sự Telesale (Phòng ban 19: API 05 get-user-lists)
-  const { data: userListsData } = useUserLists({ phong_ban: 19 })
+  // Danh bạ nhân sự của ERP (API 05). Không lọc phòng ban để admin thấy đủ, giống Tổng quan / Đơn hàng
+  const { data: userListsData } = useUserLists()
+
+  // Phạm vi xem: admin = tất cả (null); trưởng nhóm = thành viên nhóm CTV mình phụ trách,
+  // chưa có thành viên nào thì chỉ xem số liệu của chính mình (cùng quy tắc với Tổng quan)
+  const { isAdmin, myId, leaderMemberIds, noGroupMembers } = useEmployeeFilter()
+  const visibleIds = useMemo<Set<string> | null>(
+    () => (isAdmin ? null : new Set(noGroupMembers ? [myId] : leaderMemberIds)),
+    [isAdmin, noGroupMembers, myId, leaderMemberIds],
+  )
+  const allEmployeesLabel = isAdmin
+    ? 'Tất cả nhân viên'
+    : noGroupMembers
+      ? 'Của tôi (chưa có thành viên nhóm)'
+      : 'Tất cả thành viên nhóm'
 
   // Danh sách các chi nhánh chuẩn hóa (lấy trực tiếp duy nhất từ useCampaigns)
   const branchOptions = useMemo(() => {
@@ -100,11 +116,12 @@ const ReportsContent: React.FC = () => {
     listFromApi.forEach((emp) => {
       const id = emp.id || emp.user_id
       if (id) {
-        const name = (emp.full_name || emp.name || emp.first_name || `Nhân viên #${id}`).trim()
+        const name = normalizeErpUser({ ...emp, id }).name
         const chucVuStr = String(emp.chuc_vu || emp.role_name || emp.role || emp.loai_nv || '').toLowerCase()
         const isLeader = Boolean(
           emp.is_leader === true ||
           emp.is_leader === 1 ||
+          normalizeErpUser(emp).phanQuyenCode === LEADER_CODE ||
           chucVuStr.includes('trưởng') ||
           chucVuStr.includes('leader') ||
           chucVuStr.includes('quản lý'),
@@ -123,11 +140,18 @@ const ReportsContent: React.FC = () => {
       }
     })
 
+    // Thành viên nhóm chưa có trong danh bạ ERP vẫn hiện để trưởng nhóm biết
+    visibleIds?.forEach((id) => {
+      if (id && !map.has(id)) map.set(id, { id, name: `Nhân sự #${id}`, isLeader: false })
+    })
+
     return {
-      employeeList: Array.from(map.values()),
+      employeeList: Array.from(map.values())
+        .filter((e) => !visibleIds || visibleIds.has(String(e.id)))
+        .sort((a, b) => a.name.localeCompare(b.name, 'vi')),
       employeeMap: map,
     }
-  }, [userListsData])
+  }, [userListsData, visibleIds])
 
   // Danh sách nhân viên hiển thị trong dropdown sau khi lọc theo Chi nhánh và Cấp bậc
   const displayedEmployees = useMemo(() => {
@@ -144,6 +168,19 @@ const ReportsContent: React.FC = () => {
       return true
     })
   }, [employeeList, selectedBranchId, selectedRole])
+
+  // Danh sách cho ô chọn nhân viên (có tìm kiếm theo tên, không phân biệt dấu)
+  const employeeOptions = useMemo<EmployeeOption[]>(
+    () =>
+      noGroupMembers
+        ? []
+        : displayedEmployees.map((e) => ({
+            id: String(e.id),
+            name: e.name,
+            sub: e.isLeader ? '⭐ Trưởng nhóm' : e.role,
+          })),
+    [noGroupMembers, displayedEmployees],
+  )
 
   // Xác định user_id khi chọn 1 nhân viên cụ thể
   const queryUserId = selectedEmployeeId !== 'all' ? Number(selectedEmployeeId) : undefined
@@ -166,16 +203,18 @@ const ReportsContent: React.FC = () => {
   // 4. Tải đơn hàng 3 ngày tới để thống kê lịch hẹn (API 11b: POST /api/telesale/orders)
   const upcomingStartDate = dayjs().format('YYYY-MM-DD')
   const upcomingEndDate = dayjs().add(2, 'day').format('YYYY-MM-DD')
-  const { data: upcomingOrdersData } = useOrdersList({
+  const { data: upcomingOrders } = useAllOrdersInRange({
     from_date: upcomingStartDate,
     to_date: upcomingEndDate,
-    page_size: 100,
     user_id: queryUserId,
   })
 
   // Lọc dữ liệu theo Nhân viên, Chi nhánh và Cấp bậc đã chọn
   const filteredResults = useMemo(() => {
     return dailyResults.filter((r) => {
+      // Trưởng nhóm: bỏ mọi dòng ngoài nhóm mà ERP có thể trả kèm
+      if (visibleIds && !visibleIds.has(String(r.user_id))) return false
+
       const emp = employeeMap.get(String(r.user_id))
 
       // Lọc theo nhân viên cụ thể nếu có chọn
@@ -200,7 +239,7 @@ const ReportsContent: React.FC = () => {
 
       return true
     })
-  }, [dailyResults, selectedEmployeeId, selectedBranchId, selectedRole, employeeMap])
+  }, [dailyResults, selectedEmployeeId, selectedBranchId, selectedRole, employeeMap, visibleIds])
 
   // Tính tổng các chỉ số từ dữ liệu thật (bao gồm Tổng hoa hồng)
   const totals = useMemo(() => {
@@ -225,7 +264,7 @@ const ReportsContent: React.FC = () => {
 
   // Thống kê lịch hẹn 3 ngày tới từ danh sách đơn hàng thật
   const upcomingAppointments = useMemo(() => {
-    const rawOrders = upcomingOrdersData?.items || []
+    const rawOrders = (upcomingOrders || []).filter((o) => !visibleIds || visibleIds.has(String(o.nvkd_id)))
     const orders =
       selectedEmployeeId === 'all'
         ? rawOrders
@@ -241,7 +280,7 @@ const ReportsContent: React.FC = () => {
       }
     })
     return days
-  }, [upcomingOrdersData, selectedEmployeeId])
+  }, [upcomingOrders, selectedEmployeeId, visibleIds])
 
   // Số ngày trong khoảng thời gian đã chọn để tính trung bình
   const daysCount = Math.max(1, dayjs(toDate).diff(dayjs(fromDate), 'day') + 1)
@@ -357,10 +396,10 @@ const ReportsContent: React.FC = () => {
     selectedRole === 'leader' ? 'Trưởng nhóm' : selectedRole === 'agent' ? 'Nhân viên' : 'Tất cả cấp bậc'
 
   const selectedEmployeeName = useMemo(() => {
-    if (selectedEmployeeId === 'all') return 'Tất cả nhân viên'
+    if (selectedEmployeeId === 'all') return allEmployeesLabel
     const found = employeeList.find((e) => String(e.id) === String(selectedEmployeeId))
     return found ? found.name : 'Nhân viên'
-  }, [selectedEmployeeId, employeeList])
+  }, [selectedEmployeeId, employeeList, allEmployeesLabel])
 
   // Xử lý chuyển đổi Preset ngày
   const handleSelectPreset = (p: DatePreset) => {
@@ -523,24 +562,23 @@ const ReportsContent: React.FC = () => {
             </label>
 
             {/* 4. Bộ lọc Nhân viên */}
-            <label className="report-select" title="Chọn nhân viên" style={{ height: '38px' }}>
-              <Users size={15} color="#0bad79" />
-              <select
-                value={selectedEmployeeId}
-                onChange={(e) => setSelectedEmployeeId(e.target.value)}
-                aria-label="Chọn nhân viên"
-              >
-                <option value="all">
-                  Tất cả nhân viên{displayedEmployees.length > 0 ? ` (${displayedEmployees.length})` : ''}
-                </option>
-                {displayedEmployees.map((emp) => (
-                  <option key={emp.id} value={String(emp.id)}>
-                    {emp.isLeader ? `⭐ ${emp.name} (Trưởng nhóm)` : emp.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={14} />
-            </label>
+            <EmployeeFilter
+              className="dbf-report"
+              value={selectedEmployeeId}
+              onChange={setSelectedEmployeeId}
+              allLabel={allEmployeesLabel}
+              options={employeeOptions}
+              currentLabel={
+                selectedEmployeeId === 'all' && employeeOptions.length > 0
+                  ? `${allEmployeesLabel} (${employeeOptions.length})`
+                  : selectedEmployeeName
+              }
+              emptyHint={
+                noGroupMembers
+                  ? 'Bạn chưa có thành viên nào trong nhóm. Admin xếp nhóm ở mục Quản lý nhân viên.'
+                  : 'Không có nhân viên phù hợp với bộ lọc.'
+              }
+            />
 
             <button
               className="apply"

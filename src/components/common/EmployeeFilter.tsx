@@ -12,7 +12,8 @@ interface EmployeeFilterProps {
   value: string
   onChange: (value: string) => void
   allLabel: string
-  selfLabel: string
+  /** Bỏ trống để ẩn mục "Của tôi" (Báo cáo: trưởng nhóm chỉ thấy thành viên nhóm) */
+  selfLabel?: string
   options: EmployeeOption[]
   /** Nhãn hiển thị trên nút (tên nhân sự đang xem) */
   currentLabel: string
@@ -117,7 +118,7 @@ export const EmployeeFilter: React.FC<EmployeeFilterProps> = ({
                   <span>{allLabel}</span>
                   {value === 'all' && <Check size={14} />}
                 </button>
-                <button
+                {selfLabel && <button
                   type="button"
                   role="option"
                   aria-selected={value === 'self'}
@@ -127,7 +128,7 @@ export const EmployeeFilter: React.FC<EmployeeFilterProps> = ({
                   <UserRound size={15} />
                   <span>{selfLabel}</span>
                   {value === 'self' && <Check size={14} />}
-                </button>
+                </button>}
                 <div className="dbf-sep">NHÂN SỰ ({options.length})</div>
               </>
             )}
