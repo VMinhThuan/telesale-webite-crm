@@ -10,6 +10,10 @@ import {
 } from '../types/api'
 import { queryKeys } from '../constants/queryKeys'
 import { notify } from '../utils/notify'
+import { createLimiter } from '../utils/concurrency'
+
+// Dùng chung cho mọi cột Kanban: tối đa 8 request khách hàng cùng lúc khi xem nhiều nhân sự
+const limitCustomerCalls = createLimiter(8)
 
 // Giữ lại alias query key để đảm bảo tương thích ngược 100%
 export const CUSTOMERS_LIST_QUERY_KEY = queryKeys.customers.lists()
@@ -29,7 +33,9 @@ export async function fetchScopedCustomers(params: CustomerQueryParams, scope: C
   if (scope.mode === 'user') return customerService.getCustomers({ ...params, user_id: scope.userId })
 
   const results = await Promise.allSettled(
-    scope.userIds.map((userId) => customerService.getCustomers({ ...params, user_id: userId })),
+    scope.userIds.map((userId) =>
+      limitCustomerCalls(() => customerService.getCustomers({ ...params, user_id: userId })),
+    ),
   )
   const ok = results.filter((r): r is PromiseFulfilledResult<{ items: CustomerDto[]; total: number }> => r.status === 'fulfilled')
   // Mọi thành viên đều lỗi (VD 403 hết) → báo lỗi; chỉ vài người lỗi → vẫn hiện số còn lại

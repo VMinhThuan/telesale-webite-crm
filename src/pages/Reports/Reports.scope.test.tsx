@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     { id: 13, first_name: 'Ngoài Nhóm', last_name: 'Người', phan_quyen: 'nv' },
   ],
   groups: [] as any[],
+  roles: { users: {} as Record<string, any> },
   userListArgs: vi.fn(),
   rows: [
     { user_id: 1, user_name: 'Dòng 1', tong_total_call: 1 },
@@ -38,7 +39,7 @@ vi.mock('../../hooks/useTelesale', () => ({
   useDailyResultsList: () => ({ data: mocks.rows, isLoading: false }),
 }))
 vi.mock('../../hooks/useOrders', () => ({ useAllOrdersInRange: () => ({ data: mocks.orders }) }))
-vi.mock('../../hooks/useUserRoleConfig', () => ({ useCanViewCommission: () => false }))
+vi.mock('../../hooks/useUserRoleConfig', () => ({ useCanViewCommission: () => false, useUserRolesConfig: () => ({ data: mocks.roles, isLoading: false }) }))
 vi.mock('../../utils/notify', () => ({ notify: vi.fn() }))
 
 import { Reports } from './index'
@@ -68,6 +69,7 @@ describe('Báo cáo: phạm vi nhân viên theo quyền', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.groups.length = 0
+    mocks.roles.users = {}
     mocks.orders = [11, 13].map((nvkd_id, i) => ({
       order_id: i + 1,
       nvkd_id,
@@ -123,6 +125,28 @@ describe('Báo cáo: phạm vi nhân viên theo quyền', () => {
     fireEvent.click(within(screen.getByRole('listbox')).getByRole('option'))
     expect(filterButton()).toHaveTextContent('Thành Viên Bình')
     expect(totalCalls()).toBe('20')
+  })
+
+  it('mặc định lọc theo tag Sale CTV; đổi bộ lọc khác vẫn giữ phần CTV', () => {
+    mocks.roles.users = { 12: { role_type: 'sale_ctv' }, 13: { role_type: 'sale_ctv' } }
+    open('admin')
+    expect(filterButton()).toHaveTextContent('Tất cả Cộng Tác Viên (2)')
+    expect(totalCalls()).toBe('60')
+    expect(screen.getByText('1 đơn')).toBeInTheDocument()
+    expect(optionTexts()).toEqual(['Tất cả Cộng Tác Viên', 'Người Ngoài Nhóm', 'Thành Viên Bình'])
+    fireEvent.change(screen.getByLabelText('Chọn cấp bậc'), { target: { value: 'agent' } })
+    expect(totalCalls()).toBe('60')
+    fireEvent.click(screen.getByRole('tab', { name: 'Toàn bộ nhân viên (3)' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Tất cả nhân viên' }))
+    expect(totalCalls()).toBe('70')
+  })
+
+  it('trưởng nhóm: phần CTV chỉ gồm CTV trong nhóm', () => {
+    mocks.roles.users = { 12: { role_type: 'sale_ctv' }, 13: { role_type: 'sale_ctv' } }
+    addGroup()
+    open('truong_nhom')
+    expect(totalCalls()).toBe('20')
+    expect(optionTexts()).toEqual(['Tất cả Cộng Tác Viên', 'Thành Viên Bình'])
   })
 
   it('trưởng nhóm chưa có thành viên: chỉ xem số liệu của mình', () => {

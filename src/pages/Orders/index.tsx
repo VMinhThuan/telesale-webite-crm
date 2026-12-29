@@ -166,6 +166,7 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
     canFilter: canFilterEmployees,
     isAdmin: isAdminFilter,
     options: employeeOptions,
+    ctvOptions,
     selected: selectedEmployee,
     setSelected: setSelectedEmployee,
     subjectName,
@@ -337,6 +338,8 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
 
   // Chiến lược Hover Prefetching cho phân trang: Tải trước trang tiếp theo khi di chuột
   const handlePrefetchPage = (targetPage: number) => {
+    // Xem cả nhóm CTV: danh sách đã nằm sẵn trong cache, chuyển trang không cần tải thêm
+    if (userScope.mode === 'among') return
     queryClient.prefetchQuery({
       queryKey: scopedOrdersKey({ ...orderQueryParams, page: targetPage }, userScope),
       queryFn: () => fetchScopedOrders({ ...orderQueryParams, page: targetPage }, userScope),
@@ -651,6 +654,8 @@ export const Orders: React.FC<OrdersProps> = ({ onOpenDialog: _onOpenDialog }) =
                     allLabel={employeeAllLabel}
                     selfLabel="Của tôi"
                     options={employeeOptions}
+                    ctvOptions={ctvOptions}
+                    allTabLabel={isAdminFilter ? undefined : 'Thành viên nhóm'}
                     currentLabel={subjectName}
                     disableAll={noGroupMembers}
                     emptyHint={

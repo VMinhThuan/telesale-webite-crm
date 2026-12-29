@@ -478,22 +478,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ period: _period }) => {
     isLeader,
     myId,
     options: employeeOptions,
+    ctvOptions,
     selected: effectiveEmployee,
     setSelected: setSelectedEmployee,
     subjectName,
     allLabel: employeeAllLabel,
     leaderMemberIds,
     noGroupMembers,
-  } = useEmployeeFilter()
+    ctvIds,
+  } = useEmployeeFilter({ defaultValue: 'ctv' })
 
   const scope: DashboardScope = useMemo(() => {
     if (!canFilterEmployees) return { mode: 'self' }
     if (effectiveEmployee === 'all') {
       return { mode: 'sum', allowedIds: isAdmin ? null : leaderMemberIds }
     }
+    if (effectiveEmployee === 'ctv') return { mode: 'sum', allowedIds: ctvIds }
     const id = effectiveEmployee === 'self' ? myId : effectiveEmployee
     return { mode: 'user', userId: Number(id) }
-  }, [canFilterEmployees, effectiveEmployee, isAdmin, leaderMemberIds, myId])
+  }, [canFilterEmployees, effectiveEmployee, isAdmin, leaderMemberIds, ctvIds, myId])
 
   // 2. Dữ liệu hiệu suất telesale theo khoảng ngày chọn (API 10b: POST /api/telesale/daily-results)
   const scopedRange = { from_date: dateRange.fromDate, to_date: dateRange.toDate }
@@ -663,7 +666,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ period: _period }) => {
                 <>
                   {' '}· Nhân sự: <b>{subjectName}</b>
                   {scope.mode === 'sum' && !isFetchingDaily && (
-                    <> ({dailyRowCount}{!isAdmin ? `/${leaderMemberIds.length}` : ''} người có số liệu)</>
+                    <> ({dailyRowCount}{scope.allowedIds ? `/${scope.allowedIds.length}` : ''} người có số liệu)</>
                   )}
                 </>
               )}
@@ -680,6 +683,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ period: _period }) => {
                 allLabel={employeeAllLabel}
                 selfLabel="Của tôi"
                 options={employeeOptions}
+                ctvOptions={ctvOptions}
+                allTabLabel={isAdmin ? undefined : 'Thành viên nhóm'}
                 currentLabel={subjectName}
                 disableAll={noGroupMembers}
                 emptyHint={

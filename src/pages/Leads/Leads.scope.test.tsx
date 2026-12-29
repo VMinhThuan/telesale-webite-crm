@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     { id: 20, first_name: 'Kế Toán Chi', phan_quyen: 'nhan_vien' },
   ],
   groups: [] as any[],
+  roles: { users: {} as Record<string, any> },
   getCustomers: vi.fn(),
   getAllOrdersInRange: vi.fn(),
 }))
@@ -51,6 +52,10 @@ vi.mock('../../hooks/useCustomers', async (orig) => {
     useSaveCareLogMutation: () => ({ mutate: () => undefined, mutateAsync: async () => undefined, isPending: false }),
   }
 })
+vi.mock('../../hooks/useUserRoleConfig', async (orig) => ({
+  ...(await orig<object>()),
+  useUserRolesConfig: () => ({ data: mocks.roles, isLoading: false }),
+}))
 vi.mock('../../utils/notify', () => ({ notify: vi.fn() }))
 
 import { Leads } from './index'
@@ -75,6 +80,7 @@ describe('Khách tiềm năng: lọc theo nhân sự', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.groups.length = 0
+    mocks.roles.users = {}
     mocks.getCustomers.mockResolvedValue({ items: [], total: 0 })
     mocks.getAllOrdersInRange.mockResolvedValue([])
   })
@@ -156,6 +162,20 @@ describe('Khách tiềm năng: lọc theo nhân sự', () => {
     renderLeads()
     await flush()
     expect(new Set(mocks.getAllOrdersInRange.mock.calls.map(([p]) => p.user_id))).toEqual(new Set([11, 12]))
+  })
+
+  it('admin chọn phần Cộng Tác Viên: chỉ tải khách của người gắn tag Sale CTV', async () => {
+    mocks.roles.users = { 11: { role_type: 'sale_ctv' }, 13: { role_type: 'sale_ctv' } }
+    setUser('admin', 999)
+    renderLeads()
+    await flush()
+    expect(userIdsCalled()).toEqual(new Set([undefined]))
+    mocks.getCustomers.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo nhân sự' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Cộng Tác Viên (2)' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Tất cả Cộng Tác Viên' }))
+    await flush()
+    expect(userIdsCalled()).toEqual(new Set([11, 13]))
   })
 
   it('ERP trả 403: hiện cảnh báo ngoài phạm vi', async () => {
