@@ -84,6 +84,7 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
     userScope,
     canFilter: canFilterEmployees,
     options: employeeOptions,
+    ctvOptions,
     selected: selectedEmployee,
     setSelected: setSelectedEmployee,
     subjectName,
@@ -820,6 +821,8 @@ export const Leads: React.FC<LeadsProps> = ({ onOpenDialog }) => {
                   allLabel={employeeAllLabel}
                   selfLabel="Của tôi"
                   options={employeeOptions}
+                  ctvOptions={ctvOptions}
+                  allTabLabel={isAdminFilter ? undefined : 'Thành viên nhóm'}
                   currentLabel={subjectName}
                   disableAll={noGroupMembers}
                   emptyHint={

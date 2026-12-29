@@ -6,6 +6,7 @@ import orderService, {
   RescheduleOrderPayload,
 } from '../services/order.service'
 import { ApiPaginatedResult, ErpSource, OrderDto } from '../types/api'
+import dayjs from '../lib/dayjs'
 import { queryKeys } from '../constants/queryKeys'
 import { customerScopeKey, mergeOrderPages, UserScope } from '../utils/customerScope'
 import { notify } from '../utils/notify'
@@ -22,6 +23,24 @@ export const BRANCH_SLOTS_QUERY_KEY = queryKeys.orders.all
  * Hook truy vấn danh sách đơn hàng theo ngày hẹn kèm phân trang và tìm kiếm
  * Sử dụng placeholderData: keepPreviousData giúp chuyển trang và lọc mượt mà, không giật lag
  */
+/** Mọi đơn khớp bộ lọc của một tập nhân sự lớn: tải không kèm user_id rồi lọc theo người chốt (nvkd_id) */
+async function fetchOrdersAmong(
+  params: OrderQueryParams,
+  userIds: number[],
+): Promise<ApiPaginatedResult<OrderDto>> {
+  const allowed = new Set(userIds.map(String))
+  const today = dayjs().format('YYYY-MM-DD')
+  const orders = await orderService.getAllOrdersInRange({
+    from_date: params.from_date || today,
+    to_date: params.to_date || params.from_date || today,
+    branch_id: params.branch_id,
+    search: params.search,
+    status: params.status,
+  })
+  const items = orders.filter((o) => allowed.has(String(o.nvkd_id)))
+  return { items, total: items.length }
+}
+
 /**
  * Tải 1 trang đơn hàng theo phạm vi nhân sự. Phạm vi "members" (trưởng nhóm xem cả nhóm) gọi song song
  * từng thành viên, mỗi người lấy từ đầu tới hết trang đang xem rồi gộp theo lịch hẹn.
@@ -32,6 +51,11 @@ export async function fetchScopedOrders(
 ): Promise<ApiPaginatedResult<OrderDto> & { skippedMembers?: number }> {
   if (scope.mode === 'all') return orderService.getOrders(params)
   if (scope.mode === 'user') return orderService.getOrders({ ...params, user_id: scope.userId })
+
+  if (scope.mode === 'among') {
+    const all = await fetchOrdersAmong(params, scope.userIds)
+    return mergeOrderPages([all], params.page || 1, params.page_size || 10)
+  }
 
   const page = params.page || 1
   const pageSize = params.page_size || 10
@@ -57,9 +81,14 @@ export const scopedOrdersKey = (params: OrderQueryParams, scope: UserScope) =>
   [...queryKeys.orders.lists(), 'scoped', params, customerScopeKey(scope)] as const
 
 export function useScopedOrdersList(params: OrderQueryParams, scope: UserScope) {
-  return useQuery({
-    queryKey: scopedOrdersKey(params, scope),
-    queryFn: () => fetchScopedOrders(params, scope),
+  // Tập nhân sự lớn: giữ cả danh sách trong cache, chuyển trang chỉ cắt lại chứ không tải lại
+  const among = scope.mode === 'among' ? scope : null
+  return useQuery<ApiPaginatedResult<OrderDto> & { skippedMembers?: number }>({
+    queryKey: scopedOrdersKey(among ? { ...params, page: undefined, page_size: undefined } : params, scope),
+    queryFn: () => (among ? fetchOrdersAmong(params, among.userIds) : fetchScopedOrders(params, scope)),
+    select: among
+      ? (all) => mergeOrderPages([all], params.page || 1, params.page_size || 10)
+      : undefined,
     placeholderData: keepPreviousData,
     staleTime: 1000 * 60 * 2,
     retry: (count, err: any) => (err?.response?.status === 403 ? false : count < 1),
@@ -383,6 +412,10 @@ async function fetchAllOrdersForScope(
   if (scope.mode === 'all') return orderService.getAllOrdersInRange(params)
   if (scope.mode === 'user') {
     return orderService.getAllOrdersInRange({ ...params, user_id: scope.userId })
+  }
+  if (scope.mode === 'among') {
+    const allowed = new Set(scope.userIds.map(String))
+    return (await orderService.getAllOrdersInRange(params)).filter((o) => allowed.has(String(o.nvkd_id)))
   }
   const results = await Promise.allSettled(
     scope.userIds.map((user_id) => orderService.getAllOrdersInRange({ ...params, user_id })),

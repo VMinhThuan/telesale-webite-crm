@@ -103,6 +103,7 @@ export const orderService = {
     user_id?: number
     branch_id?: number
     search?: string
+    status?: string
   }): Promise<OrderDto[]> {
     const PAGE = 1000
     const MAX_PAGES = 20
@@ -118,6 +119,7 @@ export const orderService = {
       if (range.user_id) payload.user_id = range.user_id
       if (range.branch_id !== undefined) payload.branch_id = range.branch_id
       if (range.search) payload.search = range.search
+      if (range.status && range.status !== 'all') payload.status = range.status
       const res = await this._fetchOrdersSingle(apiClient, payload, activeErp)
       all.push(...res.items)
       if (res.items.length < PAGE || all.length >= res.total) break

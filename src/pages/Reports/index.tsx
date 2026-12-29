@@ -26,7 +26,7 @@ import {
 } from '../../hooks/useTelesale'
 import { useAllOrdersInRange } from '../../hooks/useOrders'
 import { EmployeeFilter, type EmployeeOption } from '../../components/common/EmployeeFilter'
-import { useEmployeeFilter } from '../../hooks/useEmployeeFilter'
+import { CTV_LABEL, useEmployeeFilter } from '../../hooks/useEmployeeFilter'
 import { completedByUser } from '../../utils/orderStats'
 import { LEADER_CODE, normalizeErpUser } from '../../utils/normalizeErpUser'
 import { formatVND } from '../../utils/formatters'
@@ -59,7 +59,6 @@ const ReportsContent: React.FC = () => {
   // 2. Quản lý bộ lọc Chi nhánh, Cấp bậc và Nhân viên
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all')
   const [selectedRole, setSelectedRole] = useState<'all' | 'leader' | 'agent'>('all')
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('all')
 
   // Tải danh mục chi nhánh từ danh sách Chiến dịch (useCampaigns)
   const { data: campaignsData } = useCampaigns()
@@ -69,11 +68,25 @@ const ReportsContent: React.FC = () => {
 
   // Phạm vi xem: admin = tất cả (null); trưởng nhóm = thành viên nhóm CTV mình phụ trách,
   // chưa có thành viên nào thì chỉ xem số liệu của chính mình (cùng quy tắc với Tổng quan)
-  const { isAdmin, myId, leaderMemberIds, noGroupMembers } = useEmployeeFilter()
+  const {
+    isAdmin,
+    myId,
+    leaderMemberIds,
+    noGroupMembers,
+    ctvIds,
+    selected,
+    setSelected: setSelectedEmployeeId,
+  } = useEmployeeFilter({ defaultValue: 'ctv' })
+  // 'self' chỉ xảy ra khi trưởng nhóm chưa có thành viên: visibleIds lúc đó đã là chính mình
+  const selectedEmployeeId = selected === 'self' ? 'all' : selected
+  const isWholeSet = selectedEmployeeId === 'all' || selectedEmployeeId === 'ctv'
+  const ctvIdSet = useMemo(() => new Set(ctvIds), [ctvIds])
   const visibleIds = useMemo<Set<string> | null>(
     () => (isAdmin ? null : new Set(noGroupMembers ? [myId] : leaderMemberIds)),
     [isAdmin, noGroupMembers, myId, leaderMemberIds],
   )
+  // Phạm vi của số liệu: đang xem phần Cộng Tác Viên thì chỉ tính CTV (ctvIds đã nằm trong nhóm với trưởng nhóm)
+  const dataIds = selectedEmployeeId === 'ctv' ? ctvIdSet : visibleIds
   const allEmployeesLabel = isAdmin
     ? 'Tất cả nhân viên'
     : noGroupMembers
@@ -181,9 +194,13 @@ const ReportsContent: React.FC = () => {
           })),
     [noGroupMembers, displayedEmployees],
   )
+  const ctvOptions = useMemo(
+    () => employeeOptions.filter((o) => ctvIdSet.has(o.id)),
+    [employeeOptions, ctvIdSet],
+  )
 
   // Xác định user_id khi chọn 1 nhân viên cụ thể
-  const queryUserId = selectedEmployeeId !== 'all' ? Number(selectedEmployeeId) : undefined
+  const queryUserId = isWholeSet ? undefined : Number(selectedEmployeeId)
 
   // 3. Tải dữ liệu hiệu suất đàm thoại (API 10b: POST /api/telesale/daily-results)
   const { data: dailyResults = [], isLoading: isLoadingDaily } = useDailyResultsList({
@@ -213,12 +230,12 @@ const ReportsContent: React.FC = () => {
   const filteredResults = useMemo(() => {
     return dailyResults.filter((r) => {
       // Trưởng nhóm: bỏ mọi dòng ngoài nhóm mà ERP có thể trả kèm
-      if (visibleIds && !visibleIds.has(String(r.user_id))) return false
+      if (dataIds && !dataIds.has(String(r.user_id))) return false
 
       const emp = employeeMap.get(String(r.user_id))
 
       // Lọc theo nhân viên cụ thể nếu có chọn
-      if (selectedEmployeeId !== 'all') {
+      if (!isWholeSet) {
         return String(r.user_id) === selectedEmployeeId
       }
 
@@ -239,7 +256,7 @@ const ReportsContent: React.FC = () => {
 
       return true
     })
-  }, [dailyResults, selectedEmployeeId, selectedBranchId, selectedRole, employeeMap, visibleIds])
+  }, [dailyResults, selectedEmployeeId, isWholeSet, selectedBranchId, selectedRole, employeeMap, dataIds])
 
   // Tính tổng các chỉ số từ dữ liệu thật (bao gồm Tổng hoa hồng)
   const totals = useMemo(() => {
@@ -264,9 +281,9 @@ const ReportsContent: React.FC = () => {
 
   // Thống kê lịch hẹn 3 ngày tới từ danh sách đơn hàng thật
   const upcomingAppointments = useMemo(() => {
-    const rawOrders = (upcomingOrders || []).filter((o) => !visibleIds || visibleIds.has(String(o.nvkd_id)))
+    const rawOrders = (upcomingOrders || []).filter((o) => !dataIds || dataIds.has(String(o.nvkd_id)))
     const orders =
-      selectedEmployeeId === 'all'
+      isWholeSet
         ? rawOrders
         : rawOrders.filter((o) => String(o.nvkd_id) === String(selectedEmployeeId))
 
@@ -280,7 +297,7 @@ const ReportsContent: React.FC = () => {
       }
     })
     return days
-  }, [upcomingOrders, selectedEmployeeId, visibleIds])
+  }, [upcomingOrders, selectedEmployeeId, isWholeSet, dataIds])
 
   // Số ngày trong khoảng thời gian đã chọn để tính trung bình
   const daysCount = Math.max(1, dayjs(toDate).diff(dayjs(fromDate), 'day') + 1)
@@ -397,6 +414,7 @@ const ReportsContent: React.FC = () => {
 
   const selectedEmployeeName = useMemo(() => {
     if (selectedEmployeeId === 'all') return allEmployeesLabel
+    if (selectedEmployeeId === 'ctv') return CTV_LABEL
     const found = employeeList.find((e) => String(e.id) === String(selectedEmployeeId))
     return found ? found.name : 'Nhân viên'
   }, [selectedEmployeeId, employeeList, allEmployeesLabel])
@@ -529,7 +547,7 @@ const ReportsContent: React.FC = () => {
                 value={selectedBranchId}
                 onChange={(e) => {
                   setSelectedBranchId(e.target.value)
-                  setSelectedEmployeeId('all')
+                  if (!isWholeSet) setSelectedEmployeeId('ctv')
                 }}
                 aria-label="Chọn chi nhánh"
               >
@@ -550,7 +568,7 @@ const ReportsContent: React.FC = () => {
                 value={selectedRole}
                 onChange={(e) => {
                   setSelectedRole(e.target.value as any)
-                  setSelectedEmployeeId('all')
+                  if (!isWholeSet) setSelectedEmployeeId('ctv')
                 }}
                 aria-label="Chọn cấp bậc"
               >
@@ -568,10 +586,14 @@ const ReportsContent: React.FC = () => {
               onChange={setSelectedEmployeeId}
               allLabel={allEmployeesLabel}
               options={employeeOptions}
+              ctvOptions={ctvOptions}
+              allTabLabel={isAdmin ? undefined : 'Thành viên nhóm'}
               currentLabel={
                 selectedEmployeeId === 'all' && employeeOptions.length > 0
                   ? `${allEmployeesLabel} (${employeeOptions.length})`
-                  : selectedEmployeeName
+                  : selectedEmployeeId === 'ctv'
+                    ? `${CTV_LABEL} (${ctvOptions.length})`
+                    : selectedEmployeeName
               }
               emptyHint={
                 noGroupMembers

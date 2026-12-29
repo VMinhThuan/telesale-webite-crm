@@ -3,18 +3,25 @@ import { useAuthStore } from '../store/useAuthStore'
 import { determinePhanQuyen } from '../services/auth.service'
 import { useUserLists } from './useAuth'
 import { useUserGroups } from './useUserGroups'
+import { useUserRolesConfig } from './useUserRoleConfig'
+import { isCtvUser } from '../utils/ctv'
 import { normalizeErpUsers } from '../utils/normalizeErpUser'
 import { getVisibleMemberIds } from '../types/userGroupConfig'
 import type { UserScope } from '../utils/customerScope'
 import type { EmployeeOption } from '../components/common/EmployeeFilter'
 
+export const CTV_LABEL = 'Tất cả Cộng Tác Viên'
+
 /**
- * Bộ lọc nhân sự dùng chung (Tổng quan, Khách tiềm năng):
+ * Bộ lọc nhân sự dùng chung (Tổng quan, Khách tiềm năng, Đơn hàng, Báo cáo):
  *  - nhân viên: không có bộ lọc
  *  - admin: chọn "tất cả", "của tôi" hoặc từng nhân sự (theo adminUserFilter)
  *  - trưởng nhóm: chỉ thành viên trong nhóm CTV của mình
+ *
+ * Mỗi quyền đều có 2 phần: toàn bộ ('all') và Cộng Tác Viên ('ctv' = người gắn tag Sale CTV,
+ * với trưởng nhóm là CTV trong nhóm mình). `defaultValue` là phần mở sẵn khi vào trang.
  */
-export function useEmployeeFilter() {
+export function useEmployeeFilter({ defaultValue = 'all' }: { defaultValue?: 'all' | 'ctv' } = {}) {
   const me = useAuthStore((s) => s.user)
   const activeErp = useAuthStore((s) => s.activeErp)
   const phanQuyen = determinePhanQuyen(me)
@@ -23,9 +30,10 @@ export function useEmployeeFilter() {
   const canFilter = isAdmin || isLeader
   const myId = me?.id !== undefined ? String(me.id) : ''
 
-  const { data: rawUsers } = useUserLists()
+  const { data: rawUsers, isLoading: isLoadingUsers } = useUserLists()
+  const { data: roleConfig, isLoading: isLoadingRoles } = useUserRolesConfig()
   const { groups } = useUserGroups()
-  const [selectedRaw, setSelected] = useState<string>('all')
+  const [selectedRaw, setSelected] = useState<string>(defaultValue)
 
   const allUsers = useMemo(() => normalizeErpUsers(rawUsers), [rawUsers])
   const leaderMemberIds = useMemo(
@@ -46,17 +54,36 @@ export function useEmployeeFilter() {
     return list.sort((a, b) => a.name.localeCompare(b.name, 'vi'))
   }, [isAdmin, isLeader, allUsers, myId, leaderMemberIds])
 
+  const ctvOptions: EmployeeOption[] = useMemo(() => {
+    const members = new Set(leaderMemberIds)
+    return allUsers
+      .filter((u) => (isAdmin || members.has(u.id)) && isCtvUser(u, roleConfig))
+      .map((u) => ({ id: u.id, name: u.name, sub: u.chucVu }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'vi'))
+  }, [allUsers, isAdmin, leaderMemberIds, roleConfig])
+  const ctvIds = useMemo(() => ctvOptions.map((o) => o.id), [ctvOptions])
+  // Đã tải xong mà không ai có tag thì quay về "tất cả" thay vì hiện trang trống
+  const noCtv = !isLoadingUsers && !isLoadingRoles && ctvIds.length === 0
+
   // Trưởng nhóm chưa có thành viên thì không có gì để cộng dồn → mặc định xem của chính mình
   const noGroupMembers = isLeader && leaderMemberIds.length === 0
-  const selected = !canFilter ? 'self' : selectedRaw === 'all' && noGroupMembers ? 'self' : selectedRaw
+  const isWholeSet = selectedRaw === 'all' || selectedRaw === 'ctv'
+  const selected = !canFilter
+    ? 'self'
+    : isWholeSet && noGroupMembers
+      ? 'self'
+      : selectedRaw === 'ctv' && noCtv
+        ? 'all'
+        : selectedRaw
 
   const allLabel = isAdmin ? 'Tất cả nhân viên' : 'Tất cả thành viên nhóm'
   const subjectName = useMemo(() => {
     if (!canFilter) return ''
     if (selected === 'all') return allLabel
+    if (selected === 'ctv') return CTV_LABEL
     if (selected === 'self') return 'Của tôi'
-    return options.find((o) => o.id === selected)?.name || `Nhân sự #${selected}`
-  }, [canFilter, selected, allLabel, options])
+    return [...options, ...ctvOptions].find((o) => o.id === selected)?.name || `Nhân sự #${selected}`
+  }, [canFilter, selected, allLabel, options, ctvOptions])
 
   // Phạm vi gửi lên ERP: người thường & admin "tất cả" → không user_id (ERP tự theo quyền);
   // trưởng nhóm "tất cả" → gọi từng thành viên trong nhóm; chọn 1 người → user_id của người đó
@@ -67,8 +94,14 @@ export function useEmployeeFilter() {
         ? { mode: 'all' }
         : { mode: 'members', userIds: leaderMemberIds.map(Number).filter((n) => Number.isFinite(n)) }
     }
+    if (selected === 'ctv') {
+      return {
+        mode: isAdmin ? 'among' : 'members',
+        userIds: ctvIds.map(Number).filter((n) => Number.isFinite(n)),
+      }
+    }
     return { mode: 'user', userId: Number(selected === 'self' ? myId : selected) }
-  }, [canFilter, selected, isAdmin, leaderMemberIds, myId])
+  }, [canFilter, selected, isAdmin, leaderMemberIds, ctvIds, myId])
 
   return {
     userScope,
@@ -77,6 +110,8 @@ export function useEmployeeFilter() {
     isLeader,
     myId,
     options,
+    ctvOptions,
+    ctvIds,
     selected,
     setSelected,
     subjectName,

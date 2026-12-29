@@ -5,11 +5,14 @@ import { CustomerDto, OrderDto } from '../types/api'
  *  - all: không gửi user_id, ERP tự giới hạn theo quyền của người đăng nhập
  *  - user: khách của 1 nhân sự (gửi user_id; ERP trả 403 nếu ngoài phạm vi)
  *  - members: khách của nhiều nhân sự (trưởng nhóm xem cả nhóm): gọi từng người rồi gộp
+ *  - among: admin xem một tập nhân sự lớn (VD toàn bộ CTV). Đơn hàng: tải một lần rồi lọc theo người chốt;
+ *    khách: ERP chỉ lọc được từng người nên vẫn gọi từng người, có giới hạn số request cùng lúc
  */
 export type CustomerScope =
   | { mode: 'all' }
   | { mode: 'user'; userId: number }
   | { mode: 'members'; userIds: number[] }
+  | { mode: 'among'; userIds: number[] }
 
 export function customerScopeKey(scope: CustomerScope): string {
   switch (scope.mode) {
@@ -18,7 +21,8 @@ export function customerScopeKey(scope: CustomerScope): string {
     case 'user':
       return `user:${scope.userId}`
     case 'members':
-      return `members:${[...scope.userIds].sort((a, b) => a - b).join(',')}`
+    case 'among':
+      return `${scope.mode}:${[...scope.userIds].sort((a, b) => a - b).join(',')}`
   }
 }
 

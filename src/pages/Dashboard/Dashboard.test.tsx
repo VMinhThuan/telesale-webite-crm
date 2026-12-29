@@ -22,7 +22,8 @@ const mocks = vi.hoisted(() => {
     getAttendance: vi.fn(async () => ({ items: [], total: 0 })),
   }
   const groups: any[] = []
-  return { users, row, svc, groups }
+  const roles = { users: {} as Record<string, any> }
+  return { users, row, svc, groups, roles }
 })
 
 vi.mock('../../services/telesale.service', () => ({
@@ -46,7 +47,7 @@ vi.mock('../../hooks/useOrders', () => {
   }
 })
 vi.mock('../../hooks/useCustomers', () => ({ useCustomersList: () => ({ data: { items: [] } }) }))
-vi.mock('../../hooks/useUserRoleConfig', () => ({ useCanViewCommission: () => false }))
+vi.mock('../../hooks/useUserRoleConfig', () => ({ useCanViewCommission: () => false, useUserRolesConfig: () => ({ data: mocks.roles, isLoading: false }) }))
 vi.mock('../../utils/notify', () => ({ notify: vi.fn() }))
 
 import { Dashboard } from './index'
@@ -72,6 +73,7 @@ describe('Tổng quan: lọc theo nhân sự', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.groups.length = 0
+    mocks.roles.users = {}
     mocks.svc.getDailyResults.mockImplementation(async (arg: any) =>
       arg?.user_id ? mocks.row(arg.user_id, `NV ${arg.user_id}`, 100 + arg.user_id) : mocks.row(1, 'Mình', 7),
     )
@@ -90,7 +92,7 @@ describe('Tổng quan: lọc theo nhân sự', () => {
     expect(mocks.svc.getDailyResultsList).not.toHaveBeenCalled()
   })
 
-  it('admin: mặc định cộng tất cả nhân viên; chọn 1 người thì hiện số liệu người đó', async () => {
+  it('admin, chưa ai gắn tag CTV: cộng tất cả nhân viên; chọn 1 người thì hiện số liệu người đó', async () => {
     setUser('admin')
     renderDashboard()
     await flush()
@@ -110,6 +112,35 @@ describe('Tổng quan: lọc theo nhân sự', () => {
     expect(mocks.svc.getDailyResults).toHaveBeenCalledWith(expect.objectContaining({ user_id: 12 }))
     expect(screen.getByText(/Trong tổng 112 lượt gọi/)).toBeInTheDocument()
     expect(screen.getByText('Thành Viên Bình', { selector: 'b' })).toBeInTheDocument()
+  })
+
+  it('admin: mặc định lọc theo người gắn tag Sale CTV, chuyển được sang toàn bộ nhân viên', async () => {
+    mocks.roles.users = { 11: { role_type: 'sale_ctv' }, 13: { role_type: 'sale_ctv' } }
+    setUser('admin')
+    renderDashboard()
+    await flush()
+    // An (10) + Ngoài nhóm (40)
+    expect(screen.getByText(/Trong tổng 50 lượt gọi/)).toBeInTheDocument()
+    expect(screen.getByText('Tất cả Cộng Tác Viên', { selector: 'b' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo nhân sự' }))
+    const list = screen.getByRole('listbox')
+    expect(within(list).getByText('Thành Viên An')).toBeInTheDocument()
+    expect(within(list).queryByText('Thành Viên Bình')).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: /Toàn bộ nhân viên/ }))
+    expect(within(list).getByText('Thành Viên Bình')).toBeInTheDocument()
+    fireEvent.click(within(list).getByText('Tất cả nhân viên'))
+    await flush()
+    expect(screen.getByText(/Trong tổng 77 lượt gọi/)).toBeInTheDocument()
+  })
+
+  it('trưởng nhóm: mặc định chỉ tính CTV trong nhóm mình, không lộ CTV ngoài nhóm', async () => {
+    mocks.roles.users = { 11: { role_type: 'sale_ctv' }, 13: { role_type: 'sale_ctv' } }
+    setUser('truong_nhom', 1)
+    mocks.groups.push({ id: 'g1', name: 'A', source_erp: 'locnuoc365', leaderIds: ['1'], memberIds: ['11', '12'] })
+    renderDashboard()
+    await flush()
+    expect(screen.getByText(/Trong tổng 10 lượt gọi/)).toBeInTheDocument()
   })
 
   it('admin chọn "Của tôi": gửi user_id của chính mình (không lấy nhầm dòng đầu danh sách)', async () => {

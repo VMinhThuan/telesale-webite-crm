@@ -11,12 +11,14 @@ const mocks = vi.hoisted(() => ({
     { id: 13, first_name: 'Sale Ngoài Nhóm', phan_quyen: 'nhan_vien' },
   ],
   groups: [] as any[],
+  roles: { users: {} as Record<string, any> },
   getOrders: vi.fn(),
+  getAllOrdersInRange: vi.fn(),
 }))
 
 vi.mock('../../services/order.service', async (orig) => {
   const actual: any = await orig()
-  const svc = { ...actual.default, getOrders: mocks.getOrders, getBranchSlots: async () => [] }
+  const svc = { ...actual.default, getOrders: mocks.getOrders, getAllOrdersInRange: mocks.getAllOrdersInRange, getBranchSlots: async () => [] }
   return { ...actual, default: svc, orderService: svc }
 })
 vi.mock('../../services/telesale.service', async (orig) => {
@@ -32,6 +34,10 @@ vi.mock('../../hooks/useUserGroups', () => ({ useUserGroups: () => ({ groups: mo
 vi.mock('../../hooks/useEnums', () => ({
   useEnums: () => ({ data: undefined }),
   useEnum: () => ({ data: [] }),
+}))
+vi.mock('../../hooks/useUserRoleConfig', async (orig) => ({
+  ...(await orig<object>()),
+  useUserRolesConfig: () => ({ data: mocks.roles, isLoading: false }),
 }))
 vi.mock('../../utils/notify', () => ({ notify: vi.fn() }))
 
@@ -57,6 +63,7 @@ describe('Đơn hàng: lọc theo thành viên', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.groups.length = 0
+    mocks.roles.users = {}
     mocks.getOrders.mockResolvedValue({ items: [], total: 0 })
   })
 
@@ -104,6 +111,27 @@ describe('Đơn hàng: lọc theo thành viên', () => {
     renderOrders()
     await flush()
     expect(userIdsCalled()).toEqual(new Set([1]))
+  })
+
+  it('admin chọn phần Cộng Tác Viên: tải một lần, chỉ hiện đơn do CTV chốt', async () => {
+    mocks.roles.users = { 11: { role_type: 'sale_ctv' }, 13: { role_type: 'sale_ctv' } }
+    setUser('admin', 999)
+    const base = { ngay_hen_khach: '2026-12-29', gio_hen_khach: '10:00', source_erp: 'locnuoc365', status: 'moi', customer_id: 1 }
+    mocks.getAllOrdersInRange.mockResolvedValue([
+      { ...base, order_id: 1, ord_code: 'CTV1', nvkd_id: 11, ten_khach_hang: 'Khách CTV' },
+      { ...base, order_id: 2, ord_code: 'CTY1', nvkd_id: 12, ten_khach_hang: 'Khách Công Ty' },
+    ])
+    renderOrders()
+    await flush()
+    expect(mocks.getAllOrdersInRange).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc theo nhân sự' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Cộng Tác Viên (2)' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Tất cả Cộng Tác Viên' }))
+    await flush()
+    expect(mocks.getAllOrdersInRange).toHaveBeenCalledTimes(1)
+    expect(mocks.getAllOrdersInRange.mock.calls[0][0].user_id).toBeUndefined()
+    expect(screen.getAllByText(/Khách CTV/).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/Khách Công Ty/)).toBeNull()
   })
 
   it('ERP trả 403: hiện cảnh báo ngoài phạm vi', async () => {
